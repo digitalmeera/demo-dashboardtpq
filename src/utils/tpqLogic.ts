@@ -413,3 +413,34 @@ export function renumberSantri<T extends { no: number }>(list: T[]): T[] {
   return list.map((item, idx) => ({ ...item, no: idx + 1 }));
 }
 
+export function normalizeLogoUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:image/')) return trimmed;
+
+  // Konversi link share Google Drive menjadi link gambar langsung
+  const fileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (fileMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${fileMatch[1]}&sz=w400`;
+  }
+  const openOrUcMatch = trimmed.match(
+    /drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i
+  );
+  if (openOrUcMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${openOrUcMatch[1]}&sz=w400`;
+  }
+
+  return trimmed;
+}
+
+export function isValidLogoInput(rawUrl: string): boolean {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return true;
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('/')
+  );
+}
+

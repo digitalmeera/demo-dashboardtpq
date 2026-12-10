@@ -27,6 +27,18 @@ var TEXT_COLUMNS = {
   password: true
 };
 
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('TPQ Nurul Hikmah')
+      .addItem('Isi Data Contoh (Dummy) ke Spreadsheet', 'isiDataContohKeSpreadsheet')
+      .addItem('Buat Struktur Header Sheet Kosong', 'inisialisasiHeaderKosong')
+      .addToUi();
+  } catch (e) {
+    // Abaikan jika dipanggil di luar konteks UI Spreadsheet
+  }
+}
+
 function doGet(e) {
   try {
     var action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'ping';
@@ -40,6 +52,15 @@ function doGet(e) {
     if (action === 'loadAll') {
       var data = readAllFromSheets();
       return jsonResponse({ ok: true, data: data, timestamp: new Date().toISOString() });
+    }
+    if (action === 'seedDemo') {
+      var seeded = isiDataContohKeSpreadsheet();
+      return jsonResponse({
+        ok: true,
+        message: 'Data contoh (dummy) berhasil diisi ke Google Sheets',
+        data: seeded,
+        timestamp: new Date().toISOString()
+      });
     }
     return jsonResponse({ ok: false, error: 'Action tidak dikenal: ' + action });
   } catch (err) {
@@ -58,6 +79,25 @@ function doPost(e) {
       return jsonResponse({
         ok: true,
         message: 'Seluruh data TPQ Nurul Hikmah berhasil disinkronkan ke Google Sheets',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    if (action === 'saveProfile' && payload.profile) {
+      upsertProfileToSheet(payload.profile);
+      return jsonResponse({
+        ok: true,
+        message: 'Profil dan logo TPQ berhasil disimpan ke Google Sheets',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    if (action === 'seedDemo') {
+      var seededData = isiDataContohKeSpreadsheet();
+      return jsonResponse({
+        ok: true,
+        message: 'Data contoh (dummy) berhasil diisi ke Google Sheets',
+        data: seededData,
         timestamp: new Date().toISOString()
       });
     }
@@ -149,13 +189,55 @@ function toPhoneString(val) {
   return s;
 }
 
+function normalizeLogoUrlInGas(url) {
+  var s = String(url || '').trim();
+  if (!s) return '';
+  if (s.indexOf('data:image/') === 0) return s;
+  var fileMatch = s.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (fileMatch && fileMatch[1]) {
+    return 'https://drive.google.com/thumbnail?id=' + fileMatch[1] + '&sz=w400';
+  }
+  var openMatch = s.match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i);
+  if (openMatch && openMatch[1]) {
+    return 'https://drive.google.com/thumbnail?id=' + openMatch[1] + '&sz=w400';
+  }
+  return s;
+}
+
+function upsertProfileToSheet(profile) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var existingRows = readArraySheet(ss, 'Profil', SHEET_CONFIG.Profil);
+  var map = {};
+  var order = [];
+
+  existingRows.forEach(function (row) {
+    var k = String(row.key || '').trim();
+    if (!k) return;
+    if (!(k in map)) order.push(k);
+    map[k] = String(row.value || '');
+  });
+
+  Object.keys(profile || {}).forEach(function (k) {
+    var fullKey = 'profile.' + k;
+    var val = k === 'logoDataUrl' ? normalizeLogoUrlInGas(profile[k]) : String(profile[k] === undefined || profile[k] === null ? '' : profile[k]);
+    if (!(fullKey in map)) order.push(fullKey);
+    map[fullKey] = val;
+  });
+
+  var merged = order.map(function (k) {
+    return { key: k, value: map[k] };
+  });
+  writeArraySheet(ss, 'Profil', SHEET_CONFIG.Profil, merged);
+}
+
 function writeAllToSheets(data) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
 
   var profilRows = [];
   if (data.profile) {
     Object.keys(data.profile).forEach(function (k) {
-      profilRows.push({ key: 'profile.' + k, value: String(data.profile[k] || '') });
+      var val = k === 'logoDataUrl' ? normalizeLogoUrlInGas(data.profile[k]) : String(data.profile[k] === undefined || data.profile[k] === null ? '' : data.profile[k]);
+      profilRows.push({ key: 'profile.' + k, value: val });
     });
   }
   if (data.notifikasi) {
@@ -182,7 +264,13 @@ function readAllFromSheets() {
     var key = String(row.key || '');
     if (key.indexOf('profile.') === 0) {
       var pk = key.replace('profile.', '');
-      profile[pk] = pk === 'nominalSppDefault' ? Number(row.value || 50000) : String(row.value || '');
+      if (pk === 'nominalSppDefault') {
+        profile[pk] = Number(row.value || 50000);
+      } else if (pk === 'logoDataUrl') {
+        profile[pk] = normalizeLogoUrlInGas(row.value);
+      } else {
+        profile[pk] = String(row.value || '');
+      }
     } else if (key.indexOf('notifikasi.') === 0) {
       var nk = key.replace('notifikasi.', '');
       notifikasi[nk] = String(row.value || '');
@@ -264,6 +352,110 @@ function readAllFromSheets() {
     kas: kas,
     pengguna: pengguna,
     notifikasi: notifikasi
+  };
+}
+
+function inisialisasiHeaderKosong() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  Object.keys(SHEET_CONFIG).forEach(function (name) {
+    ensureSheet(ss, name, SHEET_CONFIG[name]);
+  });
+  try {
+    ss.toast('Struktur header seluruh sheet TPQ Nurul Hikmah siap digunakan.', 'TPQ Nurul Hikmah', 5);
+  } catch (e) {}
+}
+
+function isiDataContohKeSpreadsheet() {
+  var demo = getDemoDataPayload();
+  writeAllToSheets(demo);
+  try {
+    SpreadsheetApp.getActiveSpreadsheet().toast(
+      'Data contoh (10 santri, 4 guru, tagihan, kas, & akun) berhasil diisi ke Spreadsheet.',
+      'TPQ Nurul Hikmah',
+      6
+    );
+  } catch (e) {}
+  return demo;
+}
+
+function getDemoDataPayload() {
+  return {
+    profile: {
+      namaLembaga: 'TPQ Nurul Hikmah',
+      nomorStatistik: '411232750123',
+      alamat: 'Jl. Masjid Al-Hidayah No. 14, Kel. Harapan Jaya, Bekasi Utara',
+      telepon: '0812-8890-4455',
+      kepalaTpq: 'Ustadz Ahmad Fauzi, S.Pd.I',
+      nominalSppDefault: 50000,
+      logoDataUrl: '',
+      pinKunciLayar: '123456'
+    },
+    santri: [
+      { id: 's-1', no: 1, tahunMasuk: '2024', nis: 'NH-2024-001', namaLengkap: 'Muhammad Fatih Al-Ghazali', kelasJilid: 'Al-Quran', nik: '3275011204150001', tempatLahir: 'Bekasi', tanggalLahir: '2015-04-12', jenisKelamin: 'Laki-laki', namaAyah: 'Hendra Kusuma', namaIbu: 'Sri Wahyuni', noWaWali: '081298765432', alamatRumah: 'Jl. Masjid Al-Hidayah No. 10 RT 02/RW 05', desaKelurahan: 'Harapan Jaya', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 50000, status: 'Aktif' },
+      { id: 's-2', no: 2, tahunMasuk: '2025', nis: 'NH-2025-002', namaLengkap: 'Aisyah Humaira Putri', kelasJilid: 'Iqra 5', nik: '3275015509160002', tempatLahir: 'Jakarta', tanggalLahir: '2016-09-15', jenisKelamin: 'Perempuan', namaAyah: 'Budi Santoso', namaIbu: 'Siti Aminah', noWaWali: '081345678901', alamatRumah: 'Perum Wisma Asri Blok A2 No. 14', desaKelurahan: 'Teluk Pucung', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 50000, status: 'Aktif' },
+      { id: 's-3', no: 3, tahunMasuk: '2024', nis: 'NH-2024-003', namaLengkap: 'Zayd Abdurrahman', kelasJilid: 'Tahfidz Juz 30', nik: '3275010802140003', tempatLahir: 'Bekasi', tanggalLahir: '2014-02-08', jenisKelamin: 'Laki-laki', namaAyah: 'Rahmat Hidayat', namaIbu: 'Nurhayati', noWaWali: '085611223344', alamatRumah: 'Jl. Kaliabang Tengah No. 18 RT 04/RW 07', desaKelurahan: 'Kaliabang Tengah', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 60000, status: 'Aktif' },
+      { id: 's-4', no: 4, tahunMasuk: '2025', nis: 'NH-2025-004', namaLengkap: 'Khadijah Azzahra', kelasJilid: 'Iqra 3', nik: '3275016107170004', tempatLahir: 'Bogor', tanggalLahir: '2017-07-21', jenisKelamin: 'Perempuan', namaAyah: 'Fajar Nugroho', namaIbu: 'Nurul Latifah', noWaWali: '087822334455', alamatRumah: 'Jl. Perjuangan No. 22 RT 01/RW 04', desaKelurahan: 'Marga Mulya', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 50000, status: 'Aktif' },
+      { id: 's-5', no: 5, tahunMasuk: '2025', nis: 'NH-2025-005', namaLengkap: 'Umar Faruq Ramadhan', kelasJilid: 'Iqra 4', nik: '3275010311160005', tempatLahir: 'Bekasi', tanggalLahir: '2016-11-03', jenisKelamin: 'Laki-laki', namaAyah: 'Agus Salim', namaIbu: 'Dewi Lestari', noWaWali: '081933445566', alamatRumah: 'Jl. Seroja Harapan Blok D1 No. 5', desaKelurahan: 'Harapan Jaya', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 50000, status: 'Aktif' },
+      { id: 's-6', no: 6, tahunMasuk: '2024', nis: 'NH-2024-006', namaLengkap: 'Hafshah Salsabila', kelasJilid: 'Al-Quran', nik: '3275014905150006', tempatLahir: 'Depok', tanggalLahir: '2015-05-09', jenisKelamin: 'Perempuan', namaAyah: 'Dedi Kurniawan', namaIbu: 'Dewi Kartika', noWaWali: '081277665544', alamatRumah: 'Jl. Mawar Indah No. 7 RT 03/RW 02', desaKelurahan: 'Perwira', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 50000, status: 'Aktif' },
+      { id: 's-7', no: 7, tahunMasuk: '2026', nis: 'NH-2026-007', namaLengkap: 'Bilal Al-Qarni', kelasJilid: 'Iqra 2', nik: '3275011901180007', tempatLahir: 'Bekasi', tanggalLahir: '2018-01-19', jenisKelamin: 'Laki-laki', namaAyah: 'Yusuf Maulana', namaIbu: 'Rina Marlina', noWaWali: '085799887766', alamatRumah: 'Jl. Anggrek Raya No. 3 RT 05/RW 06', desaKelurahan: 'Harapan Baru', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 50000, status: 'Aktif' },
+      { id: 's-8', no: 8, tahunMasuk: '2025', nis: 'NH-2025-008', namaLengkap: 'Maryam Shafiyyah', kelasJilid: 'Iqra 6', nik: '3275016808150008', tempatLahir: 'Bandung', tanggalLahir: '2015-08-28', jenisKelamin: 'Perempuan', namaAyah: 'Irfan Hakim', namaIbu: 'Ratna Sari', noWaWali: '082144556677', alamatRumah: 'Perum Duta Harapan Blok F3 No. 11', desaKelurahan: 'Harapan Baru', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 50000, status: 'Aktif' },
+      { id: 's-9', no: 9, tahunMasuk: '2024', nis: 'NH-2024-009', namaLengkap: 'Salman Al-Farisi', kelasJilid: 'Tahfidz Juz 30', nik: '3275012506140009', tempatLahir: 'Bekasi', tanggalLahir: '2014-06-25', jenisKelamin: 'Laki-laki', namaAyah: 'Darmawan', namaIbu: 'Yulianti', noWaWali: '081388776655', alamatRumah: 'Jl. Cempaka Putih No. 19 RT 02/RW 03', desaKelurahan: 'Teluk Pucung', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 60000, status: 'Aktif' },
+      { id: 's-10', no: 10, tahunMasuk: '2023', nis: 'NH-2023-010', namaLengkap: 'Nadia Safira', kelasJilid: 'Al-Quran', nik: '3275015210130010', tempatLahir: 'Bekasi', tanggalLahir: '2013-10-12', jenisKelamin: 'Perempuan', namaAyah: 'Hendra Wijaya', namaIbu: 'Laila Fitri', noWaWali: '081266554433', alamatRumah: 'Jl. Masjid Al-Hidayah No. 25 RT 04/RW 05', desaKelurahan: 'Harapan Jaya', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi', nominalSpp: 50000, status: 'Lulus' }
+    ],
+    guru: [
+      { id: 'g-1', no: 1, namaLengkap: 'Ustadz Ahmad Fauzi, S.Pd.I', nik: '3275011205850003', tempatLahir: 'Bekasi', tanggalLahir: '1985-05-12', jenisKelamin: 'Laki-laki', namaIbuKandung: 'Hj. Maryam', alamatRumah: 'Jl. Masjid Al-Hidayah No. 14 RT 03/RW 05', desaKelurahan: 'Harapan Jaya', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi' },
+      { id: 'g-2', no: 2, namaLengkap: 'Ustadzah Fatimah Az-Zahra, S.Ag', nik: '3275015408910007', tempatLahir: 'Bogor', tanggalLahir: '1991-08-14', jenisKelamin: 'Perempuan', namaIbuKandung: 'Ibu Aminah', alamatRumah: 'Perum Wisma Asri Blok C4 No. 8', desaKelurahan: 'Teluk Pucung', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi' },
+      { id: 'g-3', no: 3, namaLengkap: 'Ustadz Ridwan Kamil, Al-Hafidz', nik: '3275012103940011', tempatLahir: 'Cirebon', tanggalLahir: '1994-03-21', jenisKelamin: 'Laki-laki', namaIbuKandung: 'Ibu Halimah', alamatRumah: 'Jl. Kaliabang Tengah No. 27 RT 02/RW 08', desaKelurahan: 'Kaliabang Tengah', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi' },
+      { id: 'g-4', no: 4, namaLengkap: 'Ustadzah Khadijah Mulyani', nik: '3275016211960002', tempatLahir: 'Bandung', tanggalLahir: '1996-11-22', jenisKelamin: 'Perempuan', namaIbuKandung: 'Ibu Siti Rohmah', alamatRumah: 'Jl. Perjuangan No. 9B RT 01/RW 04', desaKelurahan: 'Marga Mulya', kecamatan: 'Bekasi Utara', kabupaten: 'Kota Bekasi' }
+    ],
+    tagihan: [
+      { id: 't-26-1-1', santriId: 's-1', bulan: 1, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-01-08', metodeBayar: 'Transfer Bank', catatan: '' },
+      { id: 't-26-1-2', santriId: 's-2', bulan: 1, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-01-09', metodeBayar: 'Tunai', catatan: '' },
+      { id: 't-26-1-3', santriId: 's-3', bulan: 1, tahun: 2026, nominalTagihan: 60000, nominalTerbayar: 60000, status: 'Lunas', tanggalBayar: '2026-01-10', metodeBayar: 'QRIS', catatan: '' },
+      { id: 't-26-1-4', santriId: 's-4', bulan: 1, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-01-12', metodeBayar: 'Tunai', catatan: '' },
+      { id: 't-26-1-5', santriId: 's-5', bulan: 1, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 0, status: 'Belum Lunas', tanggalBayar: '', metodeBayar: '', catatan: '' },
+      { id: 't-26-1-6', santriId: 's-6', bulan: 1, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-01-11', metodeBayar: 'Transfer Bank', catatan: '' },
+      { id: 't-26-1-7', santriId: 's-7', bulan: 1, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 25000, status: 'Sebagian', tanggalBayar: '2026-01-14', metodeBayar: 'Tunai', catatan: 'Cicilan tahap 1' },
+      { id: 't-26-1-8', santriId: 's-8', bulan: 1, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-01-07', metodeBayar: 'QRIS', catatan: '' },
+      { id: 't-26-1-9', santriId: 's-9', bulan: 1, tahun: 2026, nominalTagihan: 60000, nominalTerbayar: 60000, status: 'Lunas', tanggalBayar: '2026-01-15', metodeBayar: 'Tunai', catatan: '' },
+      { id: 't-26-2-1', santriId: 's-1', bulan: 2, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-02-06', metodeBayar: 'Transfer Bank', catatan: '' },
+      { id: 't-26-2-2', santriId: 's-2', bulan: 2, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-02-09', metodeBayar: 'Tunai', catatan: '' },
+      { id: 't-26-2-3', santriId: 's-3', bulan: 2, tahun: 2026, nominalTagihan: 60000, nominalTerbayar: 30000, status: 'Sebagian', tanggalBayar: '2026-02-12', metodeBayar: 'Tunai', catatan: 'Titip sebagian' },
+      { id: 't-26-2-4', santriId: 's-4', bulan: 2, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 0, status: 'Belum Lunas', tanggalBayar: '', metodeBayar: '', catatan: '' },
+      { id: 't-26-2-5', santriId: 's-5', bulan: 2, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 0, status: 'Belum Lunas', tanggalBayar: '', metodeBayar: '', catatan: '' },
+      { id: 't-26-2-6', santriId: 's-6', bulan: 2, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-02-10', metodeBayar: 'QRIS', catatan: '' },
+      { id: 't-26-2-7', santriId: 's-7', bulan: 2, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 0, status: 'Belum Lunas', tanggalBayar: '', metodeBayar: '', catatan: '' },
+      { id: 't-26-2-8', santriId: 's-8', bulan: 2, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-02-08', metodeBayar: 'Transfer Bank', catatan: '' },
+      { id: 't-26-2-9', santriId: 's-9', bulan: 2, tahun: 2026, nominalTagihan: 60000, nominalTerbayar: 60000, status: 'Lunas', tanggalBayar: '2026-02-14', metodeBayar: 'Tunai', catatan: '' },
+      { id: 't-26-3-1', santriId: 's-1', bulan: 3, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-03-05', metodeBayar: 'Transfer Bank', catatan: '' },
+      { id: 't-26-3-2', santriId: 's-2', bulan: 3, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 0, status: 'Belum Lunas', tanggalBayar: '', metodeBayar: '', catatan: '' },
+      { id: 't-26-3-3', santriId: 's-3', bulan: 3, tahun: 2026, nominalTagihan: 60000, nominalTerbayar: 0, status: 'Belum Lunas', tanggalBayar: '', metodeBayar: '', catatan: '' },
+      { id: 't-26-3-4', santriId: 's-4', bulan: 3, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 0, status: 'Belum Lunas', tanggalBayar: '', metodeBayar: '', catatan: '' },
+      { id: 't-26-3-5', santriId: 's-5', bulan: 3, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 0, status: 'Belum Lunas', tanggalBayar: '', metodeBayar: '', catatan: '' },
+      { id: 't-26-3-6', santriId: 's-6', bulan: 3, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-03-09', metodeBayar: 'QRIS', catatan: '' },
+      { id: 't-26-3-7', santriId: 's-7', bulan: 3, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 0, status: 'Belum Lunas', tanggalBayar: '', metodeBayar: '', catatan: '' },
+      { id: 't-26-3-8', santriId: 's-8', bulan: 3, tahun: 2026, nominalTagihan: 50000, nominalTerbayar: 50000, status: 'Lunas', tanggalBayar: '2026-03-07', metodeBayar: 'Tunai', catatan: '' },
+      { id: 't-26-3-9', santriId: 's-9', bulan: 3, tahun: 2026, nominalTagihan: 60000, nominalTerbayar: 60000, status: 'Lunas', tanggalBayar: '2026-03-10', metodeBayar: 'Transfer Bank', catatan: '' }
+    ],
+    kas: [
+      { id: 'k-1', tanggal: '2026-01-05', tipe: 'Masuk', kategori: 'Infaq & Donasi', keterangan: 'Infaq awal tahun dari Jamaah Masjid Al-Hidayah', nominal: 750000, refTagihanId: '' },
+      { id: 'k-2', tanggal: '2026-01-15', tipe: 'Masuk', kategori: 'SPP Santri', keterangan: 'Rekap pemasukan SPP Januari 2026 (7 santri)', nominal: 395000, refTagihanId: 'rekap-jan-2026' },
+      { id: 'k-3', tanggal: '2026-01-25', tipe: 'Keluar', kategori: 'Bisyarah Pengajar', keterangan: 'Bisyarah 3 Ustadz/Ustadzah bulan Januari 2026', nominal: 600000, refTagihanId: '' },
+      { id: 'k-4', tanggal: '2026-01-28', tipe: 'Keluar', kategori: 'Operasional & ATK', keterangan: 'Pembelian buku Iqra, papan tulis, dan spidol', nominal: 145000, refTagihanId: '' },
+      { id: 'k-5', tanggal: '2026-02-14', tipe: 'Masuk', kategori: 'SPP Santri', keterangan: 'Rekap pemasukan SPP Februari 2026', nominal: 290000, refTagihanId: 'rekap-feb-2026' },
+      { id: 'k-6', tanggal: '2026-02-20', tipe: 'Masuk', kategori: 'Infaq & Donasi', keterangan: 'Donasi wakaf Al-Quran & karpet belajar', nominal: 500000, refTagihanId: '' },
+      { id: 'k-7', tanggal: '2026-02-25', tipe: 'Keluar', kategori: 'Bisyarah Pengajar', keterangan: 'Bisyarah 3 Ustadz/Ustadzah bulan Februari 2026', nominal: 600000, refTagihanId: '' },
+      { id: 'k-8', tanggal: '2026-03-10', tipe: 'Masuk', kategori: 'SPP Santri', keterangan: 'Rekap pemasukan SPP Maret 2026 (berjalan)', nominal: 210000, refTagihanId: 'rekap-mar-2026' },
+      { id: 'k-9', tanggal: '2026-03-12', tipe: 'Keluar', kategori: 'Listrik & Kebersihan', keterangan: 'Token listrik ruang kelas & perlengkapan kebersihan', nominal: 120000, refTagihanId: '' }
+    ],
+    pengguna: [
+      { id: 'u-1', nama: 'Ustadz Ahmad Fauzi', username: 'admin', password: 'nurulhikmah123', email: 'admin@tpqnurulhikmah.sch.id', peran: 'Admin', aktif: true },
+      { id: 'u-2', nama: 'Ustadzah Fatimah Az-Zahra', username: 'bendahara', password: 'bendahara123', email: 'bendahara@tpqnurulhikmah.sch.id', peran: 'Bendahara', aktif: true },
+      { id: 'u-3', nama: 'Ustadz Ridwan Kamil', username: 'pengajar', password: 'pengajar123', email: 'pengajar@tpqnurulhikmah.sch.id', peran: 'Pengajar', aktif: true }
+    ],
+    notifikasi: {
+      templateWa: 'Assalamualaikum {nama_wali}, semoga sehat selalu. Kami dari {nama_lembaga} menginformasikan bahwa pembayaran SPP ananda {nama_santri} untuk bulan {daftar_bulan} sebesar {total_tunggakan} masih belum diselesaikan. Mohon konfirmasinya apabila sudah melakukan pembayaran. Jazakumullahu khairan.'
+    }
   };
 }
 

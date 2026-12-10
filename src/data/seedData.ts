@@ -499,3 +499,19 @@ export function getInitialStateForMode(isPreview: boolean, defaultGasUrl = ''): 
   };
 }
 
+export function createSeedStateWithSettings(
+  currentState: AppDataState,
+  defaultGasUrl = ''
+): AppDataState {
+  return {
+    ...INITIAL_SEED_DATA,
+    activeUserId: currentState.activeUserId || INITIAL_SEED_DATA.activeUserId,
+    notifikasi: {
+      ...INITIAL_SEED_DATA.notifikasi,
+      templateWa: currentState.notifikasi.templateWa || INITIAL_SEED_DATA.notifikasi.templateWa,
+      gasWebAppUrl: currentState.notifikasi.gasWebAppUrl || defaultGasUrl,
+      terakhirSinkron: currentState.notifikasi.terakhirSinkron,
+    },
+  };
+}
+

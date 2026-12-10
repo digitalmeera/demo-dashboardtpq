@@ -12,12 +12,18 @@ import {
   formatReminderMessage,
   formatRupiah,
   getSantriWaliName,
+  isValidLogoInput,
+  normalizeLogoUrl,
   normalizeWhatsAppNumber,
   parseCsvSantri,
   renumberGuru,
   renumberSantri,
 } from './tpqLogic';
-import { getInitialStateForMode, INITIAL_SEED_DATA } from '../data/seedData';
+import {
+  createSeedStateWithSettings,
+  getInitialStateForMode,
+  INITIAL_SEED_DATA,
+} from '../data/seedData';
 
 test('formatRupiah formats positive and negative IDR amounts cleanly', () => {
   assert.equal(formatRupiah(50000), 'Rp 50.000');
@@ -204,5 +210,41 @@ test('getInitialStateForMode includes dummy data when IS_PREVIEW=true and remove
   assert.equal(prodState.notifikasi.gasWebAppUrl, 'https://script.google.com/macros/s/demo/exec');
   assert.equal(prodState.pengguna.length, 1);
   assert.equal(prodState.pengguna[0].username, 'admin');
+});
+
+test('createSeedStateWithSettings fills dummy records while preserving GAS URL and custom template', () => {
+  const prodState = getInitialStateForMode(false, 'https://script.google.com/macros/s/custom/exec');
+  const seeded = createSeedStateWithSettings({
+    ...prodState,
+    notifikasi: {
+      ...prodState.notifikasi,
+      templateWa: 'Halo {nama_santri}',
+    },
+  });
+  assert.equal(seeded.santri.length, INITIAL_SEED_DATA.santri.length);
+  assert.equal(seeded.guru.length, INITIAL_SEED_DATA.guru.length);
+  assert.equal(seeded.tagihan.length, INITIAL_SEED_DATA.tagihan.length);
+  assert.equal(seeded.kas.length, INITIAL_SEED_DATA.kas.length);
+  assert.equal(seeded.notifikasi.gasWebAppUrl, 'https://script.google.com/macros/s/custom/exec');
+  assert.equal(seeded.notifikasi.templateWa, 'Halo {nama_santri}');
+});
+
+test('normalizeLogoUrl converts Google Drive share links and validates logo inputs', () => {
+  assert.equal(
+    normalizeLogoUrl('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view?usp=sharing'),
+    'https://drive.google.com/thumbnail?id=1AbCdEfGhIjKlMnOpQr&sz=w400'
+  );
+  assert.equal(
+    normalizeLogoUrl('https://drive.google.com/open?id=XYZ987654321'),
+    'https://drive.google.com/thumbnail?id=XYZ987654321&sz=w400'
+  );
+  assert.equal(
+    normalizeLogoUrl('  https://example.com/logo.png  '),
+    'https://example.com/logo.png'
+  );
+  assert.equal(isValidLogoInput('https://example.com/logo.png'), true);
+  assert.equal(isValidLogoInput('data:image/png;base64,abc'), true);
+  assert.equal(isValidLogoInput(''), true);
+  assert.equal(isValidLogoInput('ftp://invalid-scheme/logo.png'), false);
 });
 

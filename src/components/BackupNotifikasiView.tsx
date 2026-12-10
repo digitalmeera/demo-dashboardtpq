@@ -8,6 +8,7 @@ import {
   FileCode2,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import { IS_PREVIEW } from '../config';
@@ -27,6 +28,7 @@ interface BackupNotifikasiViewProps {
   onUpdateGasUrl: (url: string, terakhirSinkron?: string) => void;
   onRestoreData: (restored: AppDataState) => void;
   onRequestResetDemo: () => void;
+  onRequestSeedDemo: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -36,6 +38,7 @@ export const BackupNotifikasiView: React.FC<BackupNotifikasiViewProps> = ({
   onUpdateGasUrl,
   onRestoreData,
   onRequestResetDemo,
+  onRequestSeedDemo,
   onNotify,
 }) => {
   const [templateDraft, setTemplateDraft] = useState(data.notifikasi.templateWa);
@@ -365,6 +368,15 @@ export const BackupNotifikasiView: React.FC<BackupNotifikasiViewProps> = ({
               <Download className="w-3.5 h-3.5" />
               <span>Muat dari Google Sheets</span>
             </button>
+            <button
+              type="button"
+              disabled={busyGas}
+              onClick={onRequestSeedDemo}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/70 text-xs font-semibold text-[#0b5d3b] disabled:opacity-50 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Isi Data Contoh ke Spreadsheet</span>
+            </button>
           </div>
         </div>
 
@@ -394,12 +406,11 @@ export const BackupNotifikasiView: React.FC<BackupNotifikasiViewProps> = ({
               <code className="font-mono-num">/exec</code> ke kolom di atas.
             </li>
             <li>
-              <strong>Mode Produksi Tanpa Data Dummy:</strong> Buka file{' '}
-              <code className="font-mono-num bg-slate-100 px-1.5 py-0.5 rounded">src/config.ts</code>,
-              ubah <code className="font-mono-num bg-slate-100 px-1.5 py-0.5 rounded">IS_PREVIEW = false</code>{' '}
-              (dan opsional isi <code className="font-mono-num">DEFAULT_GAS_WEB_APP_URL</code> dengan URL{' '}
-              <code className="font-mono-num">/exec</code>) agar seluruh data dummy hilang dan hanya
-              menampilkan data dari Google Sheets Anda.
+              <strong>Mode Produksi & Mengisi Data Contoh ke Spreadsheet:</strong> Jika{' '}
+              <code className="font-mono-num bg-slate-100 px-1.5 py-0.5 rounded">IS_PREVIEW = false</code>{' '}
+              diubah dan data masih kosong, Anda dapat langsung mengisi data contoh (sebagai panduan format kolom) dengan klik tombol{' '}
+              <strong>Isi Data Contoh ke Spreadsheet</strong> di atas, atau langsung di Google Sheets melalui menu{' '}
+              <strong>TPQ Nurul Hikmah &gt; Isi Data Contoh (Dummy) ke Spreadsheet</strong> (setelah me-refresh tab Google Sheets).
             </li>
             <li>
               <strong>Deploy Frontend ke Vercel:</strong> Jalankan{' '}

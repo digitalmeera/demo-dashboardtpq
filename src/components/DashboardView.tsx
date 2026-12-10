@@ -3,7 +3,9 @@ import {
   AlertCircle,
   ArrowDownLeft,
   ArrowUpRight,
+  Database,
   MessageSquareMore,
+  Sparkles,
   TrendingUp,
   Users,
   Wallet,
@@ -24,6 +26,7 @@ interface DashboardViewProps {
   selectedMonth: number | 'all';
   onNavigate: (tab: NavTab) => void;
   onQuickRemind: (santriId: string) => void;
+  onRequestSeedDemo: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -32,6 +35,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   selectedMonth,
   onNavigate,
   onQuickRemind,
+  onRequestSeedDemo,
 }) => {
   const metrics = computeDashboardMetrics(data, selectedYear, selectedMonth);
   const monthly = computeMonthlySummary(data, selectedYear);
@@ -40,6 +44,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .filter((k) => k.tanggal.startsWith(String(selectedYear)))
     .sort((a, b) => b.tanggal.localeCompare(a.tanggal))
     .slice(0, 5);
+  const isDatabaseEmpty =
+    data.santri.length === 0 && data.guru.length === 0 && data.kas.length === 0;
 
   const periodLabel =
     selectedMonth === 'all'
@@ -53,6 +59,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {isDatabaseEmpty && (
+        <section
+          aria-label="Panduan Mulai Database Kosong"
+          className="bg-white border border-emerald-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="space-y-1">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900">
+              Database masih kosong
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Anda dapat mengisi data contoh ke aplikasi &amp; Google Sheets sebagai panduan format pengisian, atau menghubungkan URL Google Apps Script terlebih dahulu.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onRequestSeedDemo}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0b5d3b] hover:bg-[#094a2f] text-white text-xs font-semibold cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Isi Data Contoh ke Spreadsheet</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('backup')}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Pengaturan Google Sheets</span>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* KPI Grid - 4 Columns on Desktop, 2 Columns on Tablet, 1-2 on Mobile */}
       <section aria-label="Ringkasan Metrik Utama" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-5">

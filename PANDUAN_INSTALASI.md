@@ -69,13 +69,16 @@ Sebelum di-build dan di-upload ke Vercel agar **seluruh data dummy tidak muncul*
 
 ---
 
-## Bagian 3: Menghubungkan Aplikasi Vercel ke Google Sheets
+## Bagian 3: Menghubungkan Aplikasi Vercel ke Google Sheets & Mengisi Data Contoh
 
 1. Buka aplikasi **TPQ Nurul Hikmah** yang sudah live di Vercel dan masuk di halaman **Login** (akun default awal saat produksi: username `admin`, password `nurulhikmah123` — segera ubah/tambahkan akun di menu **Hak Akses & Profil**).
 2. Masuk ke menu **Backup & Notifikasi**.
 3. Tempel **URL Web App Google Apps Script** (`/exec`) pada kolom **URL Web App Google Apps Script** (jika belum diisi di `src/config.ts`).
 4. Klik **Simpan & Uji Koneksi** untuk memastikan status koneksi aktif.
-5. Klik **Sinkronkan ke Google Sheets** (untuk mengirim struktur awal) atau **Muat dari Google Sheets** (untuk mengambil data yang sudah ada di spreadsheet). Sheet `Profil`, `Santri`, `Guru`, `Tagihan`, `Kas`, `Pengguna`, dan `Pengaturan` akan otomatis terbentuk rapi di Google Sheets Anda!
+5. **Cara mengisi data contoh (dummy) ke Google Sheets saat `IS_PREVIEW = false`:**
+   - **Cara 1 (Langsung dari Aplikasi Web):** Di Dashboard (saat database masih kosong) atau di menu **Backup & Notifikasi**, klik tombol **Isi Data Contoh ke Spreadsheet**. Seluruh sheet (`Profil`, `Santri`, `Guru`, `Tagihan`, `Kas`, `Pengguna`) akan otomatis dibuat dan terisi data contoh agar Anda mudah melihat format setiap kolomnya.
+   - **Cara 2 (Langsung dari Google Sheets):** Buka file Google Sheets Anda lalu refresh tab browser. Akan muncul menu baru **TPQ Nurul Hikmah** di toolbar atas Google Sheets — klik **TPQ Nurul Hikmah > Isi Data Contoh (Dummy) ke Spreadsheet** (atau pilih **Buat Struktur Header Sheet Kosong** jika hanya ingin membuat judul kolomnya saja).
+   - **Cara 3 (Dari Editor Apps Script):** Buka **Ekstensi > Apps Script**, pilih fungsi `isiDataContohKeSpreadsheet` di toolbar atas, lalu klik **Jalankan (Run)**.
 
 ---
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface TpqLogoProps {
   logoDataUrl?: string;
@@ -6,15 +6,22 @@ interface TpqLogoProps {
 }
 
 export const TpqLogo: React.FC<TpqLogoProps> = ({ logoDataUrl, size = 'md' }) => {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [logoDataUrl]);
+
   const dim =
     size === 'lg' ? 'w-14 h-14' : size === 'sm' ? 'w-9 h-9' : 'w-11 h-11';
 
-  if (logoDataUrl) {
+  if (logoDataUrl && !imgError) {
     return (
       <img
         src={logoDataUrl}
         alt="Lambang TPQ Nurul Hikmah"
         referrerPolicy="no-referrer"
+        onError={() => setImgError(true)}
         className={`${dim} rounded-xl object-cover border border-slate-200 bg-white shrink-0`}
       />
     );

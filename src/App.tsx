@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DEFAULT_GAS_WEB_APP_URL, IS_PREVIEW } from './config';
-import { getInitialStateForMode } from './data/seedData';
+import { createSeedStateWithSettings, getInitialStateForMode } from './data/seedData';
 import {
   AppDataState,
   Guru,
+  InstitutionProfile,
   KasTransaksi,
   MetodePembayaran,
   NavTab,
@@ -18,12 +19,15 @@ import {
   loadLocalState,
   saveAuthSession,
   saveLocalState,
+  saveProfileToGoogleSheets,
+  syncToGoogleSheets,
 } from './utils/gasService';
 import {
   authenticateUser,
   BULAN_SINGKAT,
   calculateBillStatus,
   computeStudentArrears,
+  normalizeLogoUrl,
   renumberGuru,
   renumberSantri,
 } from './utils/tpqLogic';
@@ -50,6 +54,7 @@ type PendingConfirm =
   | { kind: 'delete-kas'; item: KasTransaksi }
   | { kind: 'delete-user'; item: PenggunaAkses }
   | { kind: 'reset-demo' }
+  | { kind: 'seed-demo' }
   | null;
 
 export default function App() {
@@ -78,6 +83,16 @@ export default function App() {
   useEffect(() => {
     saveLocalState(data);
   }, [data]);
+
+  // Sinkronkan favicon tab browser dengan logo lembaga aktif
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const iconLink = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+    if (!iconLink) return;
+    const defaultFavicon =
+      "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%230b5d3b'/%3E%3Cpath d='M11 14c3 0 6.5 1.2 9 3.2 2.5-2 6-3.2 9-3.2v13c-3 0-6.5 1.1-9 3-2.5-1.9-6-3-9-3V14z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3Cline x1='20' y1='17.2' x2='20' y2='30' stroke='white' stroke-width='2'/%3E%3C/svg%3E";
+    iconLink.href = data.profile.logoDataUrl ? data.profile.logoDataUrl : defaultFavicon;
+  }, [data.profile.logoDataUrl]);
 
   const notify = useCallback(
     (message: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -407,6 +422,34 @@ export default function App() {
           : 'Data lokal telah dikosongkan sesuai mode produksi.',
         'success'
       );
+    } else if (pendingConfirm.kind === 'seed-demo') {
+      const seeded = createSeedStateWithSettings(data, DEFAULT_GAS_WEB_APP_URL);
+      setData(seeded);
+      setSelectedYear(2026);
+      setSelectedMonth('all');
+      const gasUrl = seeded.notifikasi.gasWebAppUrl.trim();
+      if (gasUrl) {
+        notify('Mengisi data contoh ke aplikasi & Google Sheets...', 'info');
+        void syncToGoogleSheets(gasUrl, seeded).then((res) => {
+          if (res.ok && res.timestamp) {
+            setData((prev) => ({
+              ...prev,
+              notifikasi: { ...prev.notifikasi, terakhirSinkron: res.timestamp },
+            }));
+          }
+          notify(
+            res.ok
+              ? 'Data contoh berhasil diisi ke aplikasi & Google Sheets.'
+              : `Data contoh dimuat di aplikasi, namun gagal sinkron ke Sheets: ${res.message}`,
+            res.ok ? 'success' : 'error'
+          );
+        });
+      } else {
+        notify(
+          'Data contoh dimuat ke aplikasi. Tempel URL Web App GAS di menu Backup & Notifikasi lalu klik Sinkronkan ke Google Sheets.',
+          'success'
+        );
+      }
     }
     setPendingConfirm(null);
   };
@@ -439,6 +482,15 @@ export default function App() {
         title: 'Hapus Akses Pengelola?',
         description: `Pengguna "${pendingConfirm.item.nama}" tidak akan bisa login lagi ke sistem.`,
         confirmLabel: 'Hapus Pengelola',
+      };
+    }
+    if (pendingConfirm.kind === 'seed-demo') {
+      return {
+        title: 'Isi Data Contoh ke Aplikasi & Spreadsheet?',
+        description: data.notifikasi.gasWebAppUrl.trim()
+          ? 'Data contoh (10 santri, 4 guru, tagihan SPP, buku kas, dan akun pengelola) akan diisi ke aplikasi dan langsung dikirim ke Google Sheets Anda.'
+          : 'Data contoh (10 santri, 4 guru, tagihan SPP, buku kas, dan akun pengelola) akan diisi ke aplikasi sebagai panduan. Setelah itu Anda dapat menempel URL GAS dan klik Sinkronkan ke Google Sheets.',
+        confirmLabel: 'Ya, Isi Data Contoh',
       };
     }
     return {
@@ -501,6 +553,7 @@ export default function App() {
                 setQuickRemindSantriId(santriId);
                 setActiveTab('tunggakan');
               }}
+              onRequestSeedDemo={() => setPendingConfirm({ kind: 'seed-demo' })}
             />
           )}
 
@@ -592,6 +645,7 @@ export default function App() {
               }
               onRestoreData={(restored) => setData(restored)}
               onRequestResetDemo={() => setPendingConfirm({ kind: 'reset-demo' })}
+              onRequestSeedDemo={() => setPendingConfirm({ kind: 'seed-demo' })}
               onNotify={notify}
             />
           )}
@@ -601,7 +655,48 @@ export default function App() {
               profile={data.profile}
               pengguna={data.pengguna}
               activeUserId={data.activeUserId}
-              onSaveProfile={(profile) => setData((prev) => ({ ...prev, profile }))}
+              gasConnected={Boolean((data.notifikasi.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL).trim())}
+              onSaveProfile={(nextProfile: InstitutionProfile) => {
+                const normalizedProfile: InstitutionProfile = {
+                  ...nextProfile,
+                  logoDataUrl: normalizeLogoUrl(nextProfile.logoDataUrl),
+                };
+                const nextState: AppDataState = {
+                  ...data,
+                  profile: normalizedProfile,
+                };
+                setData(nextState);
+
+                const gasUrl = (
+                  data.notifikasi.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL
+                ).trim();
+                if (gasUrl) {
+                  notify('Menyimpan profil & logo ke Google Sheets...', 'info');
+                  void saveProfileToGoogleSheets(
+                    gasUrl,
+                    normalizedProfile,
+                    nextState
+                  ).then((res) => {
+                    if (res.ok && res.timestamp) {
+                      setData((prev) => ({
+                        ...prev,
+                        notifikasi: {
+                          ...prev.notifikasi,
+                          terakhirSinkron: res.timestamp,
+                        },
+                      }));
+                    }
+                    notify(
+                      res.ok
+                        ? 'Profil & logo berhasil disimpan ke browser dan Google Sheets.'
+                        : `Profil disimpan di browser, namun gagal sync ke Sheets: ${res.message}`,
+                      res.ok ? 'success' : 'error'
+                    );
+                  });
+                } else {
+                  notify('Profil & logo TPQ berhasil diperbarui.', 'success');
+                }
+              }}
               onSwitchUser={(activeUserId) => {
                 setData((prev) => ({ ...prev, activeUserId }));
                 const chosen = data.pengguna.find((u) => u.id === activeUserId);
