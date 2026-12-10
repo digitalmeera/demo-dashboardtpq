@@ -13,6 +13,7 @@ interface HeaderProps {
   onOpenMobileMenu: () => void;
   activeUser: PenggunaAkses;
   gasConnected: boolean;
+  syncingGas?: boolean;
 }
 
 const TAB_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
@@ -60,6 +61,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMobileMenu,
   activeUser,
   gasConnected,
+  syncingGas = false,
 }) => {
   const info = TAB_TITLES[activeTab];
 
@@ -86,7 +88,9 @@ export const Header: React.FC<HeaderProps> = ({
               {gasConnected && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-[#0b5d3b] font-medium">Google Sheets Terhubung</span>
+                  <span className="text-[#0b5d3b] font-medium">
+                    {syncingGas ? 'Menyinkronkan ke Sheets...' : 'Google Sheets Terhubung'}
+                  </span>
                 </>
               )}
             </div>

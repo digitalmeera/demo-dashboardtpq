@@ -25,6 +25,10 @@ import {
   getInitialStateForMode,
   INITIAL_SEED_DATA,
 } from '../data/seedData';
+import {
+  buildSyncSheetsPayload,
+  syncSelectedSheetsToGoogleSheets,
+} from './gasService';
 
 test('formatRupiah formats positive and negative IDR amounts cleanly', () => {
   assert.equal(formatRupiah(50000), 'Rp 50.000');
@@ -295,5 +299,63 @@ test('verifyLockScreenPin uses 123456 fallback only in preview mode and validate
     }),
     false
   );
+});
+
+test('buildSyncSheetsPayload extracts only requested sheet collections', () => {
+  const payload = buildSyncSheetsPayload(INITIAL_SEED_DATA, ['santri', 'tagihan']);
+  assert.ok(Array.isArray(payload.santri));
+  assert.ok(Array.isArray(payload.tagihan));
+  assert.equal(payload.guru, undefined);
+  assert.equal(payload.kas, undefined);
+  assert.equal(payload.pengguna, undefined);
+});
+
+test('syncSelectedSheetsToGoogleSheets sends syncSheets and falls back to syncAll for older Code.gs deployments', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: { action: string; body: Record<string, unknown> }[] = [];
+
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const parsed = JSON.parse(String(init?.body || '{}')) as {
+      action: string;
+      [k: string]: unknown;
+    };
+    calls.push({ action: parsed.action, body: parsed });
+
+    if (parsed.action === 'syncSheets') {
+      return {
+        json: async () => ({
+          ok: false,
+          error: 'Payload tidak valid untuk action: syncSheets',
+        }),
+      } as Response;
+    }
+    return {
+      json: async () => ({
+        ok: true,
+        message: 'Fallback syncAll berhasil',
+        timestamp: '2026-12-10T13:35:00.000Z',
+      }),
+    } as Response;
+  }) as typeof fetch;
+
+  try {
+    const url = 'https://script.google.com/macros/s/test-fallback/exec';
+    const first = await syncSelectedSheetsToGoogleSheets(url, INITIAL_SEED_DATA, ['guru']);
+    assert.equal(first.ok, true);
+    assert.deepEqual(
+      calls.map((c) => c.action),
+      ['syncSheets', 'syncAll']
+    );
+
+    // Second call to same legacy URL goes straight to syncAll
+    const second = await syncSelectedSheetsToGoogleSheets(url, INITIAL_SEED_DATA, ['kas']);
+    assert.equal(second.ok, true);
+    assert.deepEqual(
+      calls.map((c) => c.action),
+      ['syncSheets', 'syncAll', 'syncAll']
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 

@@ -24,6 +24,8 @@ import {
   saveAuthSession,
   saveLocalState,
   saveProfileToGoogleSheets,
+  syncSelectedSheetsToGoogleSheets,
+  SyncSheetKey,
   syncToGoogleSheets,
 } from './utils/gasService';
 import {
@@ -75,6 +77,7 @@ export default function App() {
     return null;
   });
   const [loadingGas, setLoadingGas] = useState(false);
+  const [syncingGas, setSyncingGas] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [selectedYear, setSelectedYear] = useState<number>(2026);
   const [selectedMonth, setSelectedMonth] = useState<number | 'all'>('all');
@@ -85,6 +88,19 @@ export default function App() {
   const [quickRemindSantriId, setQuickRemindSantriId] = useState<string | null>(null);
 
   const initialFaviconRef = useRef<string | null>(null);
+  const latestDataRef = useRef<AppDataState>(data);
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingSheetsRef = useRef<Set<SyncSheetKey>>(new Set());
+
+  const updateAppData = useCallback(
+    (updater: AppDataState | ((prev: AppDataState) => AppDataState)): AppDataState => {
+      const next = typeof updater === 'function' ? updater(latestDataRef.current) : updater;
+      latestDataRef.current = next;
+      setData(next);
+      return next;
+    },
+    []
+  );
 
   useEffect(() => {
     saveLocalState(data);
@@ -112,6 +128,61 @@ export default function App() {
     []
   );
 
+  const enqueueSheetSync = useCallback(
+    (sheetsToSync: SyncSheetKey[], actionMessage: string) => {
+      const current = latestDataRef.current;
+      const gasUrl = (current.notifikasi.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL).trim();
+      if (!gasUrl || sheetsToSync.length === 0) {
+        notify(actionMessage, 'success');
+        return;
+      }
+
+      sheetsToSync.forEach((key) => pendingSheetsRef.current.add(key));
+      setSyncingGas(true);
+
+      syncQueueRef.current = syncQueueRef.current.then(async () => {
+        const keys = Array.from(pendingSheetsRef.current);
+        if (keys.length === 0) {
+          setSyncingGas(false);
+          return;
+        }
+        pendingSheetsRef.current.clear();
+
+        const snapshot = latestDataRef.current;
+        const targetUrl = (snapshot.notifikasi.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL).trim();
+        if (!targetUrl) {
+          setSyncingGas(false);
+          notify(actionMessage, 'success');
+          return;
+        }
+
+        const res = await syncSelectedSheetsToGoogleSheets(targetUrl, snapshot, keys);
+        if (pendingSheetsRef.current.size === 0) {
+          setSyncingGas(false);
+        }
+
+        if (res.ok) {
+          if (res.timestamp) {
+            updateAppData((prev) => ({
+              ...prev,
+              notifikasi: {
+                ...prev.notifikasi,
+                terakhirSinkron: res.timestamp,
+              },
+            }));
+          }
+          notify(`${actionMessage} Tersinkron ke Google Sheets.`, 'success');
+        } else {
+          notify(
+            `${actionMessage} Namun gagal sinkron ke Google Sheets: ${res.message}`,
+            'error'
+          );
+        }
+      });
+    },
+    [notify, updateAppData]
+  );
+
   // Saat IS_PREVIEW === false dan URL GAS sudah terpasang, otomatis muat data dari Google Sheets
   useEffect(() => {
     if (IS_PREVIEW) return;
@@ -123,7 +194,7 @@ export default function App() {
       if (cancelled) return;
       setLoadingGas(false);
       if (res.ok && res.data) {
-        setData((prev) => ({
+        updateAppData((prev) => ({
           ...prev,
           profile: {
             ...EMPTY_PRODUCTION_STATE.profile,
@@ -180,12 +251,12 @@ export default function App() {
   );
 
   const handleLogin = (username: string, password: string): boolean => {
-    const matched = authenticateUser(data.pengguna, username, password);
+    const matched = authenticateUser(latestDataRef.current.pengguna, username, password);
     if (!matched) return false;
     setLoggedInUserId(matched.id);
     saveAuthSession(matched.id);
     setActiveTab('dashboard');
-    setData((prev) => ({ ...prev, activeUserId: matched.id }));
+    updateAppData((prev) => ({ ...prev, activeUserId: matched.id }));
     notify(`Selamat datang, ${matched.nama}.`, 'success');
     return true;
   };
@@ -222,9 +293,10 @@ export default function App() {
     metodeBayar: MetodePembayaran,
     catatan: string
   ) => {
-    const targetBill = data.tagihan.find((t) => t.id === tagihanId);
+    const current = latestDataRef.current;
+    const targetBill = current.tagihan.find((t) => t.id === tagihanId);
     if (!targetBill) return;
-    const santri = data.santri.find((s) => s.id === targetBill.santriId);
+    const santri = current.santri.find((s) => s.id === targetBill.santriId);
     const nextTerbayar = Math.min(
       targetBill.nominalTagihan,
       targetBill.nominalTerbayar + bayarNominal
@@ -232,7 +304,7 @@ export default function App() {
     const appliedBayar = nextTerbayar - targetBill.nominalTerbayar;
     const nextStatus = calculateBillStatus(targetBill.nominalTagihan, nextTerbayar);
 
-    setData((prev) => ({
+    updateAppData((prev) => ({
       ...prev,
       tagihan: prev.tagihan.map((t) =>
         t.id === tagihanId
@@ -251,7 +323,7 @@ export default function App() {
           ? [
               ...prev.kas,
               {
-                id: `k-spp-${Date.now()}`,
+                id: `k-spp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
                 tanggal: tanggalBayar,
                 tipe: 'Masuk',
                 kategori: 'SPP Santri',
@@ -265,27 +337,29 @@ export default function App() {
           : prev.kas,
     }));
 
-    notify(
-      `Pembayaran SPP ${santri?.namaLengkap || ''} dicatat (${nextStatus}).`,
-      'success'
+    enqueueSheetSync(
+      appliedBayar > 0 ? ['tagihan', 'kas'] : ['tagihan'],
+      `Pembayaran SPP ${santri?.namaLengkap || ''} dicatat (${nextStatus}).`
     );
   };
 
   const handleGenerateMonthlyBills = (bulan: number, tahun: number) => {
-    const aktifSantri = data.santri.filter((s) => s.status === 'Aktif');
+    const current = latestDataRef.current;
+    const aktifSantri = current.santri.filter((s) => s.status === 'Aktif');
     const existingSet = new Set(
-      data.tagihan
+      current.tagihan
         .filter((t) => t.bulan === bulan && t.tahun === tahun)
         .map((t) => t.santriId)
     );
+    const stamp = Date.now();
     const newBills = aktifSantri
       .filter((s) => !existingSet.has(s.id))
-      .map((s) => ({
-        id: `t-${tahun}-${bulan}-${s.id}-${Date.now()}`,
+      .map((s, idx) => ({
+        id: `t-${tahun}-${bulan}-${s.id}-${stamp}-${idx}`,
         santriId: s.id,
         bulan,
         tahun,
-        nominalTagihan: s.nominalSpp || data.profile.nominalSppDefault,
+        nominalTagihan: s.nominalSpp || current.profile.nominalSppDefault,
         nominalTerbayar: 0,
         status: 'Belum Lunas' as const,
       }));
@@ -298,13 +372,13 @@ export default function App() {
       return;
     }
 
-    setData((prev) => ({
+    updateAppData((prev) => ({
       ...prev,
       tagihan: [...prev.tagihan, ...newBills],
     }));
-    notify(
-      `${newBills.length} tagihan baru dibuat untuk ${BULAN_SINGKAT[bulan - 1]} ${tahun}.`,
-      'success'
+    enqueueSheetSync(
+      ['tagihan'],
+      `${newBills.length} tagihan baru dibuat untuk ${BULAN_SINGKAT[bulan - 1]} ${tahun}.`
     );
   };
 
@@ -312,21 +386,21 @@ export default function App() {
   const handleAddKas = (entry: Omit<KasTransaksi, 'id'>) => {
     const newItem: KasTransaksi = {
       ...entry,
-      id: `k-${Date.now()}`,
+      id: `k-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     };
-    setData((prev) => ({
+    updateAppData((prev) => ({
       ...prev,
       kas: [...prev.kas, newItem],
     }));
-    notify(`Transaksi Kas ${entry.tipe} berhasil disimpan.`, 'success');
+    enqueueSheetSync(['kas'], `Transaksi Kas ${entry.tipe} berhasil disimpan.`);
   };
 
   // Handlers: Data Santri
   const handleAddSantri = (item: Omit<Santri, 'id' | 'no'>) => {
-    setData((prev) => {
+    updateAppData((prev) => {
       const newSantri: Santri = {
         ...item,
-        id: `s-${Date.now()}`,
+        id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         no: prev.santri.length + 1,
       };
       return {
@@ -334,33 +408,34 @@ export default function App() {
         santri: [...prev.santri, newSantri],
       };
     });
-    notify(`Santri ${item.namaLengkap} berhasil ditambahkan.`, 'success');
+    enqueueSheetSync(['santri'], `Santri ${item.namaLengkap} berhasil ditambahkan.`);
   };
 
   const handleUpdateSantri = (updated: Santri) => {
-    setData((prev) => ({
+    updateAppData((prev) => ({
       ...prev,
       santri: prev.santri.map((s) => (s.id === updated.id ? updated : s)),
     }));
-    notify(`Data santri ${updated.namaLengkap} diperbarui.`, 'success');
+    enqueueSheetSync(['santri'], `Data santri ${updated.namaLengkap} diperbarui.`);
   };
 
   const handleUpdateSantriWa = (santriId: string, noWaWali: string) => {
-    setData((prev) => ({
+    updateAppData((prev) => ({
       ...prev,
       santri: prev.santri.map((s) =>
         s.id === santriId ? { ...s, noWaWali } : s
       ),
     }));
-    notify('Nomor WA wali diperbarui dan disinkronkan ke Data Santri.', 'success');
+    enqueueSheetSync(['santri'], 'Nomor WA wali diperbarui & disinkronkan.');
   };
 
   const handleImportSantri = (items: Omit<Santri, 'id' | 'no'>[]) => {
-    setData((prev) => {
+    updateAppData((prev) => {
       const startNo = prev.santri.length + 1;
+      const stamp = Date.now();
       const added: Santri[] = items.map((item, idx) => ({
         ...item,
-        id: `s-imp-${Date.now()}-${idx}`,
+        id: `s-imp-${stamp}-${idx}`,
         no: startNo + idx,
       }));
       return {
@@ -368,16 +443,16 @@ export default function App() {
         santri: [...prev.santri, ...added],
       };
     });
-    notify(`${items.length} data santri berhasil diimpor dari CSV.`, 'success');
+    enqueueSheetSync(['santri'], `${items.length} data santri berhasil diimpor dari CSV.`);
   };
 
   // Handlers: Data Guru
   const handleAddGuru = (item: Omit<Guru, 'id' | 'no'>) => {
-    setData((prev) => {
+    updateAppData((prev) => {
       const nextNo = prev.guru.length + 1;
       const newGuru: Guru = {
         ...item,
-        id: `g-${Date.now()}`,
+        id: `g-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         no: nextNo,
       };
       return {
@@ -385,15 +460,15 @@ export default function App() {
         guru: [...prev.guru, newGuru],
       };
     });
-    notify(`Data guru ${item.namaLengkap} berhasil ditambahkan.`, 'success');
+    enqueueSheetSync(['guru'], `Data guru ${item.namaLengkap} berhasil ditambahkan.`);
   };
 
   const handleUpdateGuru = (updated: Guru) => {
-    setData((prev) => ({
+    updateAppData((prev) => ({
       ...prev,
       guru: prev.guru.map((g) => (g.id === updated.id ? updated : g)),
     }));
-    notify(`Data guru ${updated.namaLengkap} diperbarui.`, 'success');
+    enqueueSheetSync(['guru'], `Data guru ${updated.namaLengkap} diperbarui.`);
   };
 
   // Confirmation Executor
@@ -401,35 +476,38 @@ export default function App() {
     if (!pendingConfirm) return;
     if (pendingConfirm.kind === 'delete-santri') {
       const target = pendingConfirm.item;
-      setData((prev) => ({
+      updateAppData((prev) => ({
         ...prev,
         santri: renumberSantri(prev.santri.filter((s) => s.id !== target.id)),
         tagihan: prev.tagihan.filter((t) => t.santriId !== target.id),
       }));
-      notify(`Data santri ${target.namaLengkap} telah dihapus.`, 'success');
+      enqueueSheetSync(
+        ['santri', 'tagihan'],
+        `Data santri ${target.namaLengkap} telah dihapus.`
+      );
     } else if (pendingConfirm.kind === 'delete-guru') {
       const target = pendingConfirm.item;
-      setData((prev) => ({
+      updateAppData((prev) => ({
         ...prev,
         guru: renumberGuru(prev.guru.filter((g) => g.id !== target.id)),
       }));
-      notify(`Data guru ${target.namaLengkap} telah dihapus.`, 'success');
+      enqueueSheetSync(['guru'], `Data guru ${target.namaLengkap} telah dihapus.`);
     } else if (pendingConfirm.kind === 'delete-kas') {
       const target = pendingConfirm.item;
-      setData((prev) => ({
+      updateAppData((prev) => ({
         ...prev,
         kas: prev.kas.filter((k) => k.id !== target.id),
       }));
-      notify('Transaksi buku kas telah dihapus.', 'success');
+      enqueueSheetSync(['kas'], 'Transaksi buku kas telah dihapus.');
     } else if (pendingConfirm.kind === 'delete-user') {
       const target = pendingConfirm.item;
-      setData((prev) => ({
+      updateAppData((prev) => ({
         ...prev,
         pengguna: prev.pengguna.filter((u) => u.id !== target.id),
       }));
-      notify(`Pengelola ${target.nama} telah dihapus.`, 'success');
+      enqueueSheetSync(['pengguna'], `Pengelola ${target.nama} telah dihapus.`);
     } else if (pendingConfirm.kind === 'reset-demo') {
-      setData(getInitialStateForMode(IS_PREVIEW, DEFAULT_GAS_WEB_APP_URL));
+      updateAppData(getInitialStateForMode(IS_PREVIEW, DEFAULT_GAS_WEB_APP_URL));
       setSelectedYear(2026);
       setSelectedMonth('all');
       notify(
@@ -439,16 +517,19 @@ export default function App() {
         'success'
       );
     } else if (pendingConfirm.kind === 'seed-demo') {
-      const seeded = createSeedStateWithSettings(data, DEFAULT_GAS_WEB_APP_URL);
-      setData(seeded);
+      const seeded = updateAppData(
+        createSeedStateWithSettings(latestDataRef.current, DEFAULT_GAS_WEB_APP_URL)
+      );
       setSelectedYear(2026);
       setSelectedMonth('all');
       const gasUrl = seeded.notifikasi.gasWebAppUrl.trim();
       if (gasUrl) {
+        setSyncingGas(true);
         notify('Mengisi data contoh ke aplikasi & Google Sheets...', 'info');
         void syncToGoogleSheets(gasUrl, seeded).then((res) => {
+          setSyncingGas(false);
           if (res.ok && res.timestamp) {
-            setData((prev) => ({
+            updateAppData((prev) => ({
               ...prev,
               notifikasi: { ...prev.notifikasi, terakhirSinkron: res.timestamp },
             }));
@@ -548,7 +629,7 @@ export default function App() {
             if (gasUrl) {
               void loadFromGoogleSheets(gasUrl).then((res) => {
                 if (res.ok && res.data) {
-                  setData((prev) => ({
+                  updateAppData((prev) => ({
                     ...prev,
                     profile: {
                       ...EMPTY_PRODUCTION_STATE.profile,
@@ -578,7 +659,8 @@ export default function App() {
           onChangeMonth={setSelectedMonth}
           onOpenMobileMenu={() => setMobileOpen(true)}
           activeUser={activeUser}
-          gasConnected={Boolean(data.notifikasi.gasWebAppUrl)}
+          gasConnected={Boolean((data.notifikasi.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL).trim())}
+          syncingGas={syncingGas}
         />
 
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-7xl w-full mx-auto">
@@ -666,14 +748,15 @@ export default function App() {
           {activeTab === 'backup' && (
             <BackupNotifikasiView
               data={data}
-              onUpdateTemplate={(templateWa) =>
-                setData((prev) => ({
+              onUpdateTemplate={(templateWa) => {
+                updateAppData((prev) => ({
                   ...prev,
                   notifikasi: { ...prev.notifikasi, templateWa },
-                }))
-              }
+                }));
+                enqueueSheetSync(['notifikasi'], 'Template pesan pengingat WhatsApp disimpan.');
+              }}
               onUpdateGasUrl={(gasWebAppUrl, terakhirSinkron) =>
-                setData((prev) => ({
+                updateAppData((prev) => ({
                   ...prev,
                   notifikasi: {
                     ...prev.notifikasi,
@@ -682,7 +765,15 @@ export default function App() {
                   },
                 }))
               }
-              onRestoreData={(restored) => setData(restored)}
+              onRestoreData={(restored, syncToSheets) => {
+                updateAppData(restored);
+                if (syncToSheets) {
+                  enqueueSheetSync(
+                    ['profile', 'notifikasi', 'santri', 'guru', 'tagihan', 'kas', 'pengguna'],
+                    'Data cadangan berhasil dipulihkan.'
+                  );
+                }
+              }}
               onRequestResetDemo={() => setPendingConfirm({ kind: 'reset-demo' })}
               onRequestSeedDemo={() => setPendingConfirm({ kind: 'seed-demo' })}
               onNotify={notify}
@@ -700,24 +791,25 @@ export default function App() {
                   ...nextProfile,
                   logoDataUrl: normalizeLogoUrl(nextProfile.logoDataUrl),
                 };
-                const nextState: AppDataState = {
-                  ...data,
+                const nextState = updateAppData((prev) => ({
+                  ...prev,
                   profile: normalizedProfile,
-                };
-                setData(nextState);
+                }));
 
                 const gasUrl = (
-                  data.notifikasi.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL
+                  nextState.notifikasi.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL
                 ).trim();
                 if (gasUrl) {
+                  setSyncingGas(true);
                   notify('Menyimpan profil & logo ke Google Sheets...', 'info');
                   void saveProfileToGoogleSheets(
                     gasUrl,
                     normalizedProfile,
                     nextState
                   ).then((res) => {
+                    setSyncingGas(false);
                     if (res.ok && res.timestamp) {
-                      setData((prev) => ({
+                      updateAppData((prev) => ({
                         ...prev,
                         notifikasi: {
                           ...prev.notifikasi,
@@ -737,27 +829,33 @@ export default function App() {
                 }
               }}
               onSwitchUser={(activeUserId) => {
-                setData((prev) => ({ ...prev, activeUserId }));
-                const chosen = data.pengguna.find((u) => u.id === activeUserId);
+                updateAppData((prev) => ({ ...prev, activeUserId }));
+                const chosen = latestDataRef.current.pengguna.find((u) => u.id === activeUserId);
                 if (chosen) {
                   notify(`Beralih ke akun ${chosen.nama} (${chosen.peran}).`, 'info');
                 }
               }}
               onAddUser={(u) => {
-                setData((prev) => ({
+                updateAppData((prev) => ({
                   ...prev,
-                  pengguna: [...prev.pengguna, { ...u, id: `u-${Date.now()}` }],
+                  pengguna: [
+                    ...prev.pengguna,
+                    {
+                      ...u,
+                      id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    },
+                  ],
                 }));
-                notify(`Pengelola ${u.nama} ditambahkan.`, 'success');
+                enqueueSheetSync(['pengguna'], `Pengelola ${u.nama} ditambahkan.`);
               }}
               onChangeUserRole={(userId, peran) => {
-                setData((prev) => ({
+                updateAppData((prev) => ({
                   ...prev,
                   pengguna: prev.pengguna.map((u) =>
                     u.id === userId ? { ...u, peran } : u
                   ),
                 }));
-                notify('Peran pengguna berhasil diperbarui.', 'success');
+                enqueueSheetSync(['pengguna'], 'Peran pengguna berhasil diperbarui.');
               }}
               onRequestDeleteUser={(item) =>
                 setPendingConfirm({ kind: 'delete-user', item })

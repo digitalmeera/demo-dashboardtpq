@@ -26,7 +26,7 @@ interface BackupNotifikasiViewProps {
   data: AppDataState;
   onUpdateTemplate: (template: string) => void;
   onUpdateGasUrl: (url: string, terakhirSinkron?: string) => void;
-  onRestoreData: (restored: AppDataState) => void;
+  onRestoreData: (restored: AppDataState, syncToSheets?: boolean) => void;
   onRequestResetDemo: () => void;
   onRequestSeedDemo: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -95,17 +95,19 @@ export const BackupNotifikasiView: React.FC<BackupNotifikasiViewProps> = ({
           onNotify('Format file backup JSON tidak valid.', 'error');
           return;
         }
-        onRestoreData({
-          profile: parsed.profile,
-          santri: parsed.santri,
-          guru: Array.isArray(parsed.guru) ? parsed.guru : [],
-          tagihan: parsed.tagihan,
-          kas: Array.isArray(parsed.kas) ? parsed.kas : [],
-          pengguna: Array.isArray(parsed.pengguna) ? parsed.pengguna : data.pengguna,
-          activeUserId: parsed.activeUserId || data.activeUserId,
-          notifikasi: parsed.notifikasi || data.notifikasi,
-        });
-        onNotify('Data cadangan berhasil dipulihkan.', 'success');
+        onRestoreData(
+          {
+            profile: parsed.profile,
+            santri: parsed.santri,
+            guru: Array.isArray(parsed.guru) ? parsed.guru : [],
+            tagihan: parsed.tagihan,
+            kas: Array.isArray(parsed.kas) ? parsed.kas : [],
+            pengguna: Array.isArray(parsed.pengguna) ? parsed.pengguna : data.pengguna,
+            activeUserId: parsed.activeUserId || data.activeUserId,
+            notifikasi: parsed.notifikasi || data.notifikasi,
+          },
+          true
+        );
       } catch {
         onNotify('Gagal membaca file JSON.', 'error');
       } finally {
@@ -122,7 +124,6 @@ export const BackupNotifikasiView: React.FC<BackupNotifikasiViewProps> = ({
       return;
     }
     onUpdateTemplate(templateDraft.trim());
-    onNotify('Template pesan pengingat WhatsApp disimpan.', 'success');
   };
 
   const handleTestGas = async () => {

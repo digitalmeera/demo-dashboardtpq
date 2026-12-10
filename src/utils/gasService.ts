@@ -203,6 +203,92 @@ export async function loadFromGoogleSheets(
   }
 }
 
+export type SyncSheetKey =
+  | 'profile'
+  | 'notifikasi'
+  | 'santri'
+  | 'guru'
+  | 'tagihan'
+  | 'kas'
+  | 'pengguna';
+
+const unsupportedSyncSheetsUrls = new Set<string>();
+
+export function buildSyncSheetsPayload(
+  state: AppDataState,
+  keys: SyncSheetKey[]
+): Partial<Pick<AppDataState, SyncSheetKey>> {
+  const sheets: Partial<Pick<AppDataState, SyncSheetKey>> = {};
+  for (const key of keys) {
+    if (key === 'profile') sheets.profile = state.profile;
+    else if (key === 'notifikasi') sheets.notifikasi = state.notifikasi;
+    else if (key === 'santri') sheets.santri = state.santri;
+    else if (key === 'guru') sheets.guru = state.guru;
+    else if (key === 'tagihan') sheets.tagihan = state.tagihan;
+    else if (key === 'kas') sheets.kas = state.kas;
+    else if (key === 'pengguna') sheets.pengguna = state.pengguna;
+  }
+  return sheets;
+}
+
+export async function syncSelectedSheetsToGoogleSheets(
+  webAppUrl: string,
+  state: AppDataState,
+  keys: SyncSheetKey[]
+): Promise<{ ok: boolean; message: string; timestamp?: string }> {
+  const trimmed = webAppUrl.trim();
+  if (!trimmed) {
+    return { ok: false, message: 'URL Web App Google Apps Script belum diisi.' };
+  }
+  if (keys.length === 0) {
+    return { ok: true, message: 'Tidak ada perubahan untuk disinkronkan.' };
+  }
+
+  // Jika endpoint GAS belum diperbarui ke versi yang mendukung action syncSheets,
+  // langsung gunakan syncAll agar data tetap tersinkron penuh tanpa dua kali request.
+  if (unsupportedSyncSheetsUrls.has(trimmed)) {
+    return syncToGoogleSheets(trimmed, state);
+  }
+
+  try {
+    const sheets = buildSyncSheetsPayload(state, keys);
+    const res = await fetch(trimmed, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'syncSheets',
+        sheets,
+      }),
+    });
+    const result = (await res.json()) as {
+      ok?: boolean;
+      message?: string;
+      error?: string;
+      timestamp?: string;
+    };
+    if (result.ok) {
+      return {
+        ok: true,
+        message: result.message || 'Perubahan data berhasil disinkronkan ke Google Sheets.',
+        timestamp: result.timestamp || new Date().toISOString(),
+      };
+    }
+
+    // Fallback otomatis ke syncAll jika Code.gs lama belum memiliki action syncSheets
+    if (result.error && /tidak valid|tidak dikenal/i.test(result.error)) {
+      unsupportedSyncSheetsUrls.add(trimmed);
+      return syncToGoogleSheets(trimmed, state);
+    }
+
+    return { ok: false, message: result.error || 'Gagal sinkronisasi ke Google Sheets.' };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `Gagal sinkronisasi (${err instanceof Error ? err.message : 'CORS/Network error'}).`,
+    };
+  }
+}
+
 export async function saveProfileToGoogleSheets(
   webAppUrl: string,
   profile: InstitutionProfile,
@@ -295,22 +381,33 @@ function doGet(e) {
 }
 
 function doPost(e) {
+  var lock = LockService.getScriptLock();
+  var hasLock = false;
   try {
-    var payload = JSON.parse(e.postData.contents || '{}');
-    if (payload.action === 'syncAll' && payload.data) {
+    lock.waitLock(15000);
+    hasLock = true;
+    var payload = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
+    var action = payload.action || 'syncAll';
+    if (action === 'syncAll' && payload.data) {
       writeAllToSheets(payload.data);
       return jsonResponse({ ok: true, message: 'Data berhasil disinkronkan ke Google Sheets', timestamp: new Date().toISOString() });
     }
-    if (payload.action === 'saveProfile' && payload.profile) {
+    if (action === 'syncSheets' && payload.sheets) {
+      syncTargetedSheets(payload.sheets);
+      return jsonResponse({ ok: true, message: 'Perubahan data berhasil disinkronkan ke Google Sheets', timestamp: new Date().toISOString() });
+    }
+    if (action === 'saveProfile' && payload.profile) {
       upsertProfileToSheet(payload.profile);
       return jsonResponse({ ok: true, message: 'Profil dan logo TPQ berhasil disimpan ke Google Sheets', timestamp: new Date().toISOString() });
     }
-    if (payload.action === 'seedDemo') {
+    if (action === 'seedDemo') {
       return jsonResponse({ ok: true, message: 'Data contoh berhasil diisi ke Google Sheets', data: isiDataContohKeSpreadsheet(), timestamp: new Date().toISOString() });
     }
-    return jsonResponse({ ok: false, error: 'Payload tidak valid' });
+    return jsonResponse({ ok: false, error: 'Payload tidak valid untuk action: ' + action });
   } catch (err) {
     return jsonResponse({ ok: false, error: String(err) });
+  } finally {
+    if (hasLock) { try { lock.releaseLock(); } catch (releaseErr) {} }
   }
 }
 
@@ -348,12 +445,16 @@ function readArraySheet(ss, name, headers) {
   var lastCol = sheet.getLastColumn();
   if (lastRow < 2 || lastCol < 1) return [];
   var actualHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h || '').trim(); });
-  return sheet.getRange(2, 1, lastRow - 1, lastCol).getValues().map(function (row) {
+  var result = [];
+  sheet.getRange(2, 1, lastRow - 1, lastCol).getValues().forEach(function (row) {
+    var hasValue = row.some(function (cell) { return cell !== '' && cell !== null && cell !== undefined && String(cell).trim() !== ''; });
+    if (!hasValue) return;
     var obj = {};
     headers.forEach(function (h) { obj[h] = ''; });
     actualHeaders.forEach(function (h, idx) { if (h) obj[h] = row[idx]; });
-    return obj;
+    result.push(obj);
   });
+  return result;
 }
 
 function toIsoDate(val, tz) {
@@ -381,8 +482,7 @@ function normalizeLogoUrlInGas(url) {
   return s;
 }
 
-function upsertProfileToSheet(profile) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+function upsertKeyValueRowsToProfilSheet(ss, prefix, obj) {
   var existingRows = readArraySheet(ss, 'Profil', SHEET_CONFIG.Profil);
   var map = {}, order = [];
   existingRows.forEach(function (row) {
@@ -391,13 +491,31 @@ function upsertProfileToSheet(profile) {
     if (!(k in map)) order.push(k);
     map[k] = String(row.value || '');
   });
-  Object.keys(profile || {}).forEach(function (k) {
-    var fullKey = 'profile.' + k;
-    var val = k === 'logoDataUrl' ? normalizeLogoUrlInGas(profile[k]) : String(profile[k] === undefined || profile[k] === null ? '' : profile[k]);
+  Object.keys(obj || {}).forEach(function (k) {
+    var fullKey = prefix + k;
+    var val = prefix === 'profile.' && k === 'logoDataUrl' ? normalizeLogoUrlInGas(obj[k]) : String(obj[k] === undefined || obj[k] === null ? '' : obj[k]);
     if (!(fullKey in map)) order.push(fullKey);
     map[fullKey] = val;
   });
   writeArraySheet(ss, 'Profil', SHEET_CONFIG.Profil, order.map(function (k) { return { key: k, value: map[k] }; }));
+}
+
+function upsertProfileToSheet(profile) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  upsertKeyValueRowsToProfilSheet(ss, 'profile.', profile);
+  SpreadsheetApp.flush();
+}
+
+function syncTargetedSheets(sheets) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (sheets.profile) upsertKeyValueRowsToProfilSheet(ss, 'profile.', sheets.profile);
+  if (sheets.notifikasi) upsertKeyValueRowsToProfilSheet(ss, 'notifikasi.', sheets.notifikasi);
+  if (Object.prototype.hasOwnProperty.call(sheets, 'santri')) writeArraySheet(ss, 'Santri', SHEET_CONFIG.Santri, sheets.santri || []);
+  if (Object.prototype.hasOwnProperty.call(sheets, 'guru')) writeArraySheet(ss, 'Guru', SHEET_CONFIG.Guru, sheets.guru || []);
+  if (Object.prototype.hasOwnProperty.call(sheets, 'tagihan')) writeArraySheet(ss, 'Tagihan', SHEET_CONFIG.Tagihan, sheets.tagihan || []);
+  if (Object.prototype.hasOwnProperty.call(sheets, 'kas')) writeArraySheet(ss, 'Kas', SHEET_CONFIG.Kas, sheets.kas || []);
+  if (Object.prototype.hasOwnProperty.call(sheets, 'pengguna')) writeArraySheet(ss, 'Pengguna', SHEET_CONFIG.Pengguna, sheets.pengguna || []);
+  SpreadsheetApp.flush();
 }
 
 function writeAllToSheets(data) {
@@ -414,6 +532,7 @@ function writeAllToSheets(data) {
   writeArraySheet(ss, 'Tagihan', SHEET_CONFIG.Tagihan, data.tagihan || []);
   writeArraySheet(ss, 'Kas', SHEET_CONFIG.Kas, data.kas || []);
   writeArraySheet(ss, 'Pengguna', SHEET_CONFIG.Pengguna, data.pengguna || []);
+  SpreadsheetApp.flush();
 }
 
 function readAllFromSheets() {
@@ -477,13 +596,20 @@ function readAllFromSheets() {
       t.tahun = Number(t.tahun || 2026);
       t.nominalTagihan = Number(t.nominalTagihan || 0);
       t.nominalTerbayar = Number(t.nominalTerbayar || 0);
+      t.status = (t.status === 'Lunas' || t.status === 'Sebagian') ? t.status : 'Belum Lunas';
       t.tanggalBayar = toIsoDate(t.tanggalBayar, tz);
+      t.metodeBayar = String(t.metodeBayar || '');
+      t.catatan = String(t.catatan || '');
       return t;
     }),
     kas: readArraySheet(ss, 'Kas', SHEET_CONFIG.Kas).map(function (k, idx) {
       k.id = String(k.id || ('k-gs-' + (idx + 1)));
       k.tanggal = toIsoDate(k.tanggal, tz);
+      k.tipe = k.tipe === 'Masuk' ? 'Masuk' : 'Keluar';
+      k.kategori = String(k.kategori || 'Lainnya');
+      k.keterangan = String(k.keterangan || '');
       k.nominal = Number(k.nominal || 0);
+      k.refTagihanId = String(k.refTagihanId || '');
       return k;
     }),
     pengguna: readArraySheet(ss, 'Pengguna', SHEET_CONFIG.Pengguna).map(function (u, idx) {
@@ -492,7 +618,8 @@ function readAllFromSheets() {
       u.username = String(u.username || '');
       u.password = String(u.password || '');
       u.email = String(u.email || '');
-      u.aktif = u.aktif === true || u.aktif === 'true' || u.aktif === 'TRUE';
+      u.peran = (u.peran === 'Admin' || u.peran === 'Bendahara') ? u.peran : 'Pengajar';
+      u.aktif = u.aktif !== false && u.aktif !== 'false' && u.aktif !== 'FALSE' && u.aktif !== '0' && u.aktif !== 0;
       return u;
     }),
     notifikasi: notifikasi
