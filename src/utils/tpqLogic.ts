@@ -444,3 +444,26 @@ export function isValidLogoInput(rawUrl: string): boolean {
   );
 }
 
+export function verifyLockScreenPin(params: {
+  pinInput: string;
+  isPreview: boolean;
+  profilePin?: string;
+  activeUserPassword?: string;
+}): boolean {
+  const input = (params.pinInput || '').trim();
+  if (!input) return false;
+  const configuredPin = (params.profilePin || '').trim();
+
+  if (params.isPreview) {
+    const expected = configuredPin || '123456';
+    return input === expected;
+  }
+
+  if (configuredPin) {
+    return input === configuredPin;
+  }
+
+  const fallbackPassword = params.activeUserPassword || '';
+  return Boolean(fallbackPassword) && params.pinInput === fallbackPassword;
+}
+

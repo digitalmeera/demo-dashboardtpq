@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Lock, RefreshCw, X } from 'lucide-react';
+import { IS_PREVIEW } from '../config';
 import { InstitutionProfile, PenggunaAkses, ToastMessage } from '../types/tpq';
+import { verifyLockScreenPin } from '../utils/tpqLogic';
 import { TpqLogo } from './TpqLogo';
 
 interface ConfirmModalProps {
@@ -74,12 +76,14 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 interface LockScreenOverlayProps {
   locked: boolean;
   profile: InstitutionProfile;
+  activeUserPassword?: string;
   onUnlock: () => void;
 }
 
 export const LockScreenOverlay: React.FC<LockScreenOverlayProps> = ({
   locked,
   profile,
+  activeUserPassword,
   onUnlock,
 }) => {
   const [pin, setPin] = useState('');
@@ -87,16 +91,29 @@ export const LockScreenOverlay: React.FC<LockScreenOverlayProps> = ({
 
   if (!locked) return null;
 
-  const expectedPin = profile.pinKunciLayar || '123456';
+  const configuredPin = (profile.pinKunciLayar || '').trim();
+  const hasSpreadsheetPin = Boolean(configuredPin);
+  const demoPin = configuredPin || '123456';
+  const useNumericInput = IS_PREVIEW || (hasSpreadsheetPin && /^\d+$/.test(configuredPin));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (pin.trim() === expectedPin) {
+    const isValid = verifyLockScreenPin({
+      pinInput: pin,
+      isPreview: IS_PREVIEW,
+      profilePin: profile.pinKunciLayar,
+      activeUserPassword,
+    });
+    if (isValid) {
       setPin('');
       setError('');
       onUnlock();
     } else {
-      setError('PIN salah. Periksa kembali PIN keamanan Anda.');
+      setError(
+        IS_PREVIEW || hasSpreadsheetPin
+          ? 'PIN salah. Periksa kembali PIN keamanan Anda.'
+          : 'Password akun salah. Gunakan password akun aktif atau atur PIN di Profil Lembaga.'
+      );
     }
   };
 
@@ -119,18 +136,26 @@ export const LockScreenOverlay: React.FC<LockScreenOverlayProps> = ({
         <form onSubmit={handleSubmit} className="mt-6 space-y-3.5 text-left">
           <div>
             <label htmlFor="unlock-pin-input" className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Masukkan PIN Keamanan
+              {IS_PREVIEW || hasSpreadsheetPin
+                ? 'Masukkan PIN Keamanan'
+                : 'Masukkan Password Akun'}
             </label>
             <input
               id="unlock-pin-input"
               type="password"
-              inputMode="numeric"
+              inputMode={useNumericInput ? 'numeric' : 'text'}
               value={pin}
               onChange={(e) => {
                 setPin(e.target.value);
                 if (error) setError('');
               }}
-              placeholder="Masukkan PIN (default: 123456)"
+              placeholder={
+                IS_PREVIEW
+                  ? 'Masukkan PIN (default: 123456)'
+                  : hasSpreadsheetPin
+                  ? 'Masukkan PIN keamanan'
+                  : 'Masukkan password akun pengelola'
+              }
               autoFocus
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono-num tracking-widest focus:outline-none focus:border-[#0b5d3b] focus:ring-2 focus:ring-[#0b5d3b]/20"
             />
@@ -144,9 +169,17 @@ export const LockScreenOverlay: React.FC<LockScreenOverlayProps> = ({
             <span>Buka Kunci Layar</span>
           </button>
         </form>
-        <p className="text-xs text-slate-400 mt-4">
-          PIN bawaan demo: <span className="font-mono-num text-slate-600">{expectedPin}</span>
-        </p>
+        {IS_PREVIEW ? (
+          <p className="text-xs text-slate-400 mt-4">
+            PIN bawaan demo: <span className="font-mono-num text-slate-600">{demoPin}</span>
+          </p>
+        ) : (
+          <p className="text-xs text-slate-400 mt-4">
+            {hasSpreadsheetPin
+              ? 'Validasi menggunakan PIN keamanan dari Google Sheets.'
+              : 'PIN belum diatur; gunakan password akun aktif dari Google Sheets.'}
+          </p>
+        )}
       </div>
     </div>
   );

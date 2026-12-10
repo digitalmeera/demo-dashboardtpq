@@ -36,8 +36,16 @@ export function loadLocalState(): AppDataState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<AppDataState>;
+    const mergedProfile = { ...fallback.profile, ...(parsed.profile ?? {}) };
+    if (
+      !IS_PREVIEW &&
+      !parsed.notifikasi?.terakhirSinkron &&
+      mergedProfile.pinKunciLayar === '123456'
+    ) {
+      mergedProfile.pinKunciLayar = '';
+    }
     return {
-      profile: { ...fallback.profile, ...(parsed.profile ?? {}) },
+      profile: mergedProfile,
       santri: Array.isArray(parsed.santri)
         ? parsed.santri.map((s, idx) => ({
             no: s.no ?? idx + 1,

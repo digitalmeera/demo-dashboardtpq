@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link2, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { IS_PREVIEW } from '../config';
 import { InstitutionProfile, PenggunaAkses, UserRole } from '../types/tpq';
 import { isValidLogoInput, normalizeLogoUrl } from '../utils/tpqLogic';
 import { TpqLogo } from './TpqLogo';
@@ -116,7 +117,8 @@ export const ProfilAksesView: React.FC<ProfilAksesViewProps> = ({
       onNotify('Nama lembaga wajib diisi.', 'error');
       return;
     }
-    if (!form.pinKunciLayar.trim() || form.pinKunciLayar.trim().length < 4) {
+    const trimmedPin = form.pinKunciLayar.trim();
+    if ((IS_PREVIEW && !trimmedPin) || (trimmedPin.length > 0 && trimmedPin.length < 4)) {
       onNotify('PIN kunci layar minimal 4 karakter.', 'error');
       return;
     }
@@ -136,6 +138,7 @@ export const ProfilAksesView: React.FC<ProfilAksesViewProps> = ({
       logoDataUrl: finalLogo,
       namaLembaga: form.namaLembaga.trim(),
       nomorStatistik: form.nomorStatistik.trim(),
+      pinKunciLayar: trimmedPin,
       nominalSppDefault: Number(form.nominalSppDefault) || 50000,
     });
   };
@@ -379,6 +382,7 @@ export const ProfilAksesView: React.FC<ProfilAksesViewProps> = ({
                 disabled={!isAdmin}
                 value={form.pinKunciLayar}
                 onChange={(e) => setForm({ ...form, pinKunciLayar: e.target.value })}
+                placeholder={IS_PREVIEW ? 'Contoh: 123456' : 'Isi PIN min. 4 karakter (atau kosongkan)'}
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono-num focus:outline-none focus:border-[#0b5d3b] disabled:bg-slate-50"
               />
             </div>

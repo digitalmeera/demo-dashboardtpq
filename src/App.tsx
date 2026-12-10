@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_GAS_WEB_APP_URL, IS_PREVIEW } from './config';
-import { createSeedStateWithSettings, getInitialStateForMode } from './data/seedData';
+import {
+  createSeedStateWithSettings,
+  EMPTY_PRODUCTION_STATE,
+  getInitialStateForMode,
+} from './data/seedData';
 import {
   AppDataState,
   Guru,
@@ -80,18 +84,21 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [quickRemindSantriId, setQuickRemindSantriId] = useState<string | null>(null);
 
+  const initialFaviconRef = useRef<string | null>(null);
+
   useEffect(() => {
     saveLocalState(data);
   }, [data]);
 
-  // Sinkronkan favicon tab browser dengan logo lembaga aktif
+  // Sinkronkan favicon tab browser dengan logo lembaga aktif (pertahankan favicon index.html jika kosong)
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const iconLink = document.querySelector<HTMLLinkElement>("link[rel='icon']");
     if (!iconLink) return;
-    const defaultFavicon =
-      "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%230b5d3b'/%3E%3Cpath d='M11 14c3 0 6.5 1.2 9 3.2 2.5-2 6-3.2 9-3.2v13c-3 0-6.5 1.1-9 3-2.5-1.9-6-3-9-3V14z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3Cline x1='20' y1='17.2' x2='20' y2='30' stroke='white' stroke-width='2'/%3E%3C/svg%3E";
-    iconLink.href = data.profile.logoDataUrl ? data.profile.logoDataUrl : defaultFavicon;
+    if (initialFaviconRef.current === null) {
+      initialFaviconRef.current = iconLink.href;
+    }
+    iconLink.href = data.profile.logoDataUrl || initialFaviconRef.current;
   }, [data.profile.logoDataUrl]);
 
   const notify = useCallback(
@@ -118,7 +125,11 @@ export default function App() {
       if (res.ok && res.data) {
         setData((prev) => ({
           ...prev,
-          profile: { ...prev.profile, ...(res.data?.profile ?? {}) },
+          profile: {
+            ...EMPTY_PRODUCTION_STATE.profile,
+            ...(res.data?.profile ?? {}),
+            pinKunciLayar: res.data?.profile?.pinKunciLayar ?? '',
+          },
           santri: Array.isArray(res.data?.santri) ? res.data.santri : prev.santri,
           guru: Array.isArray(res.data?.guru) ? res.data.guru : prev.guru,
           tagihan: Array.isArray(res.data?.tagihan) ? res.data.tagihan : prev.tagihan,
@@ -127,6 +138,11 @@ export default function App() {
             Array.isArray(res.data?.pengguna) && res.data.pengguna.length > 0
               ? res.data.pengguna
               : prev.pengguna,
+          notifikasi: {
+            ...prev.notifikasi,
+            ...(res.data?.notifikasi ?? {}),
+            gasWebAppUrl: prev.notifikasi.gasWebAppUrl || url,
+          },
         }));
       }
     });
@@ -525,7 +541,30 @@ export default function App() {
         profile={data.profile}
         activeUser={activeUser}
         arrearsCount={arrearsCount}
-        onLockScreen={() => setLocked(true)}
+        onLockScreen={() => {
+          setLocked(true);
+          if (!IS_PREVIEW) {
+            const gasUrl = (data.notifikasi.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL).trim();
+            if (gasUrl) {
+              void loadFromGoogleSheets(gasUrl).then((res) => {
+                if (res.ok && res.data) {
+                  setData((prev) => ({
+                    ...prev,
+                    profile: {
+                      ...EMPTY_PRODUCTION_STATE.profile,
+                      ...(res.data?.profile ?? {}),
+                      pinKunciLayar: res.data?.profile?.pinKunciLayar ?? '',
+                    },
+                    pengguna:
+                      Array.isArray(res.data?.pengguna) && res.data.pengguna.length > 0
+                        ? res.data.pengguna
+                        : prev.pengguna,
+                  }));
+                }
+              });
+            }
+          }
+        }}
         onLogout={handleLogout}
       />
 
@@ -745,6 +784,7 @@ export default function App() {
       <LockScreenOverlay
         locked={locked}
         profile={data.profile}
+        activeUserPassword={activeUser.password}
         onUnlock={() => {
           setLocked(false);
           notify('Layar dibuka kembali.', 'info');

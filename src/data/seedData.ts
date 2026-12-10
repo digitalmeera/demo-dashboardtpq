@@ -463,7 +463,7 @@ export const EMPTY_PRODUCTION_STATE: AppDataState = {
     kepalaTpq: '',
     nominalSppDefault: 50000,
     logoDataUrl: '',
-    pinKunciLayar: '123456',
+    pinKunciLayar: '',
   },
   santri: [],
   guru: [],

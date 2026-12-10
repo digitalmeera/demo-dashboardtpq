@@ -18,6 +18,7 @@ import {
   parseCsvSantri,
   renumberGuru,
   renumberSantri,
+  verifyLockScreenPin,
 } from './tpqLogic';
 import {
   createSeedStateWithSettings,
@@ -208,6 +209,7 @@ test('getInitialStateForMode includes dummy data when IS_PREVIEW=true and remove
   assert.equal(prodState.tagihan.length, 0);
   assert.equal(prodState.kas.length, 0);
   assert.equal(prodState.notifikasi.gasWebAppUrl, 'https://script.google.com/macros/s/demo/exec');
+  assert.equal(prodState.profile.pinKunciLayar, '');
   assert.equal(prodState.pengguna.length, 1);
   assert.equal(prodState.pengguna[0].username, 'admin');
 });
@@ -246,5 +248,52 @@ test('normalizeLogoUrl converts Google Drive share links and validates logo inpu
   assert.equal(isValidLogoInput('data:image/png;base64,abc'), true);
   assert.equal(isValidLogoInput(''), true);
   assert.equal(isValidLogoInput('ftp://invalid-scheme/logo.png'), false);
+});
+
+test('verifyLockScreenPin uses 123456 fallback only in preview mode and validates against spreadsheet PIN or user password in production', () => {
+  // Preview mode fallback when profilePin is empty
+  assert.equal(
+    verifyLockScreenPin({ pinInput: '123456', isPreview: true, profilePin: '' }),
+    true
+  );
+  // Production mode rejects demo 123456 when spreadsheet PIN is empty
+  assert.equal(
+    verifyLockScreenPin({
+      pinInput: '123456',
+      isPreview: false,
+      profilePin: '',
+      activeUserPassword: 'password-asli-sheets',
+    }),
+    false
+  );
+  // Production mode falls back to active user password from Google Sheets when PIN is empty
+  assert.equal(
+    verifyLockScreenPin({
+      pinInput: 'password-asli-sheets',
+      isPreview: false,
+      profilePin: '',
+      activeUserPassword: 'password-asli-sheets',
+    }),
+    true
+  );
+  // Production mode uses spreadsheet profile.pinKunciLayar when configured
+  assert.equal(
+    verifyLockScreenPin({
+      pinInput: '789012',
+      isPreview: false,
+      profilePin: '789012',
+      activeUserPassword: 'password-asli-sheets',
+    }),
+    true
+  );
+  assert.equal(
+    verifyLockScreenPin({
+      pinInput: 'password-asli-sheets',
+      isPreview: false,
+      profilePin: '789012',
+      activeUserPassword: 'password-asli-sheets',
+    }),
+    false
+  );
 });
 
