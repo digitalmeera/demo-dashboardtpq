@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link2, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { IS_PREVIEW } from '../config';
 import { InstitutionProfile, PenggunaAkses, UserRole } from '../types/tpq';
-import { isValidLogoInput, normalizeLogoUrl } from '../utils/tpqLogic';
+import { getVisiblePenggunaForUser, isValidLogoInput, normalizeLogoUrl } from '../utils/tpqLogic';
 import { TpqLogo } from './TpqLogo';
 
 interface ProfilAksesViewProps {
@@ -91,8 +91,9 @@ export const ProfilAksesView: React.FC<ProfilAksesViewProps> = ({
     );
   }, [profile]);
 
-  const activeUser = pengguna.find((u) => u.id === activeUserId) ?? pengguna[0];
+  const activeUser = pengguna.find((u) => u.id === activeUserId);
   const isAdmin = activeUser?.peran === 'Admin';
+  const visiblePengguna = getVisiblePenggunaForUser(pengguna, activeUserId);
 
   const handleApplyLogoLink = () => {
     const trimmed = logoLinkInput.trim();
@@ -424,12 +425,14 @@ export const ProfilAksesView: React.FC<ProfilAksesViewProps> = ({
         <div className="pb-4 border-b border-slate-100">
           <h2 className="text-base font-bold text-slate-900">Hak Akses & Peran Pengelola</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Admin memiliki akses penuh, Bendahara mengelola SPP & Kas, dan Pengajar bersifat lihat saja.
+            {isAdmin
+              ? 'Admin memiliki akses penuh, Bendahara mengelola SPP & Kas, dan Pengajar bersifat lihat saja.'
+              : 'Menampilkan akun yang sedang aktif. Hanya Admin yang dapat melihat atau mengelola akun pengelola lain.'}
           </p>
         </div>
 
         <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-          {pengguna.map((u) => {
+          {visiblePengguna.map((u) => {
             const isCurrent = u.id === activeUserId;
             return (
               <div
@@ -463,7 +466,7 @@ export const ProfilAksesView: React.FC<ProfilAksesViewProps> = ({
                     <option value="Pengajar">Pengajar</option>
                   </select>
 
-                  {!isCurrent && (
+                  {isAdmin && !isCurrent && (
                     <button
                       type="button"
                       onClick={() => onSwitchUser(u.id)}
@@ -487,6 +490,11 @@ export const ProfilAksesView: React.FC<ProfilAksesViewProps> = ({
               </div>
             );
           })}
+          {visiblePengguna.length === 0 && (
+            <div className="p-4 text-xs text-slate-500 bg-white">
+              Akun pengelola aktif tidak ditemukan.
+            </div>
+          )}
         </div>
 
         {isAdmin && (

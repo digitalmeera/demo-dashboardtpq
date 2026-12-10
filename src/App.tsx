@@ -500,6 +500,11 @@ export default function App() {
       }));
       enqueueSheetSync(['kas'], 'Transaksi buku kas telah dihapus.');
     } else if (pendingConfirm.kind === 'delete-user') {
+      if (activeUser.peran !== 'Admin') {
+        notify('Hanya Admin yang dapat menghapus akun pengelola.', 'error');
+        setPendingConfirm(null);
+        return;
+      }
       const target = pendingConfirm.item;
       updateAppData((prev) => ({
         ...prev,
@@ -784,9 +789,13 @@ export default function App() {
             <ProfilAksesView
               profile={data.profile}
               pengguna={data.pengguna}
-              activeUserId={data.activeUserId}
+              activeUserId={activeUser.id}
               gasConnected={Boolean((data.notifikasi.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL).trim())}
               onSaveProfile={(nextProfile: InstitutionProfile) => {
+                if (activeUser.peran !== 'Admin') {
+                  notify('Hanya Admin yang dapat mengubah profil lembaga.', 'error');
+                  return;
+                }
                 const normalizedProfile: InstitutionProfile = {
                   ...nextProfile,
                   logoDataUrl: normalizeLogoUrl(nextProfile.logoDataUrl),
@@ -828,14 +837,23 @@ export default function App() {
                   notify('Profil & logo TPQ berhasil diperbarui.', 'success');
                 }
               }}
-              onSwitchUser={(activeUserId) => {
-                updateAppData((prev) => ({ ...prev, activeUserId }));
-                const chosen = latestDataRef.current.pengguna.find((u) => u.id === activeUserId);
-                if (chosen) {
-                  notify(`Beralih ke akun ${chosen.nama} (${chosen.peran}).`, 'info');
+              onSwitchUser={(nextActiveUserId) => {
+                if (activeUser.peran !== 'Admin') {
+                  notify('Hanya Admin yang dapat beralih ke akun pengelola lain.', 'error');
+                  return;
                 }
+                const chosen = latestDataRef.current.pengguna.find((u) => u.id === nextActiveUserId);
+                if (!chosen) return;
+                setLoggedInUserId(chosen.id);
+                saveAuthSession(chosen.id);
+                updateAppData((prev) => ({ ...prev, activeUserId: chosen.id }));
+                notify(`Beralih ke akun ${chosen.nama} (${chosen.peran}).`, 'info');
               }}
               onAddUser={(u) => {
+                if (activeUser.peran !== 'Admin') {
+                  notify('Hanya Admin yang dapat menambah pengelola.', 'error');
+                  return;
+                }
                 updateAppData((prev) => ({
                   ...prev,
                   pengguna: [
@@ -849,6 +867,10 @@ export default function App() {
                 enqueueSheetSync(['pengguna'], `Pengelola ${u.nama} ditambahkan.`);
               }}
               onChangeUserRole={(userId, peran) => {
+                if (activeUser.peran !== 'Admin') {
+                  notify('Hanya Admin yang dapat mengubah peran pengelola.', 'error');
+                  return;
+                }
                 updateAppData((prev) => ({
                   ...prev,
                   pengguna: prev.pengguna.map((u) =>
@@ -857,9 +879,13 @@ export default function App() {
                 }));
                 enqueueSheetSync(['pengguna'], 'Peran pengguna berhasil diperbarui.');
               }}
-              onRequestDeleteUser={(item) =>
-                setPendingConfirm({ kind: 'delete-user', item })
-              }
+              onRequestDeleteUser={(item) => {
+                if (activeUser.peran !== 'Admin') {
+                  notify('Hanya Admin yang dapat menghapus pengelola.', 'error');
+                  return;
+                }
+                setPendingConfirm({ kind: 'delete-user', item });
+              }}
               onNotify={notify}
             />
           )}

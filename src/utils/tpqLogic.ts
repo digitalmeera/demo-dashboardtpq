@@ -8,6 +8,7 @@ import {
   StudentArrearsSummary,
   TagihanSPP,
   TagihanStatus,
+  UserRole,
 } from '../types/tpq';
 
 export const BULAN_INDONESIA = [
@@ -466,4 +467,14 @@ export function verifyLockScreenPin(params: {
   const fallbackPassword = params.activeUserPassword || '';
   return Boolean(fallbackPassword) && params.pinInput === fallbackPassword;
 }
+
+export function getVisiblePenggunaForUser<
+  T extends { id: string; peran: UserRole }
+>(penggunaList: T[], activeUserId: string): T[] {
+  const active = penggunaList.find((u) => u.id === activeUserId);
+  if (!active) return [];
+  if (active.peran === 'Admin') return penggunaList;
+  return [active];
+}
+
 

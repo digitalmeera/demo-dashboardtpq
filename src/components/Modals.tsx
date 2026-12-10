@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Lock, RefreshCw, X } from 'lucide-react';
 import { IS_PREVIEW } from '../config';
 import { InstitutionProfile, PenggunaAkses, ToastMessage } from '../types/tpq';
-import { verifyLockScreenPin } from '../utils/tpqLogic';
+import { getVisiblePenggunaForUser, verifyLockScreenPin } from '../utils/tpqLogic';
 import { TpqLogo } from './TpqLogo';
 
 interface ConfirmModalProps {
@@ -207,6 +207,7 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
   onLogout,
 }) => {
   if (!open) return null;
+  const visibleUsers = getVisiblePenggunaForUser(pengguna, activeUserId);
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px]"
@@ -235,7 +236,7 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
         </div>
 
         <div className="mt-4 space-y-2">
-          {pengguna.map((u) => {
+          {visibleUsers.map((u) => {
             const isCurrent = u.id === activeUserId;
             return (
               <button

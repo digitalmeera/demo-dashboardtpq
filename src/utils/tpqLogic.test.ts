@@ -12,6 +12,7 @@ import {
   formatReminderMessage,
   formatRupiah,
   getSantriWaliName,
+  getVisiblePenggunaForUser,
   isValidLogoInput,
   normalizeLogoUrl,
   normalizeWhatsAppNumber,
@@ -358,4 +359,27 @@ test('syncSelectedSheetsToGoogleSheets sends syncSheets and falls back to syncAl
     globalThis.fetch = originalFetch;
   }
 });
+
+test('getVisiblePenggunaForUser shows all accounts only to Admin and restricts Bendahara/Pengajar to their own active account', () => {
+  const users = INITIAL_SEED_DATA.pengguna;
+
+  const adminVisible = getVisiblePenggunaForUser(users, 'u-1');
+  assert.equal(adminVisible.length, users.length);
+
+  const bendaharaVisible = getVisiblePenggunaForUser(users, 'u-2');
+  assert.deepEqual(
+    bendaharaVisible.map((u) => u.id),
+    ['u-2']
+  );
+
+  const pengajarVisible = getVisiblePenggunaForUser(users, 'u-3');
+  assert.deepEqual(
+    pengajarVisible.map((u) => u.id),
+    ['u-3']
+  );
+
+  const unknownVisible = getVisiblePenggunaForUser(users, 'u-tidak-ada');
+  assert.deepEqual(unknownVisible, []);
+});
+
 
