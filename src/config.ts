@@ -5,7 +5,7 @@
  * agar data contoh (dummy) tidak ditampilkan dan aplikasi hanya menampilkan
  * data dari Google Sheets Anda.
  */
-export const IS_PREVIEW = false;
+export const IS_PREVIEW = true;
 
 /**
  * Opsional: Tempel URL Web App Google Apps Script (/exec) di sini jika ingin
